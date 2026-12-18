@@ -1,8 +1,9 @@
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import {
   auditLogs,
   businesses,
   contacts,
+  invoiceLines,
   invoices,
   items,
   ledgerEntries,
@@ -12,7 +13,11 @@ import type { Tx } from "./counter.service.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
-import type { CreatePurchaseInput } from "../validators/invoice.validator.js";
+import type {
+  CancelPurchaseInput,
+  CreatePurchaseInput,
+} from "../validators/invoice.validator.js";
+import { UUID_PATTERN } from "../utils/jwt.js";
 import {
   buildLines,
   computeTotals,
@@ -328,4 +333,145 @@ export async function listPurchases(businessId: string, search?: string) {
     )
     .orderBy(desc(invoices.date), desc(invoices.createdAt))
     .limit(100);
+}
+
+// Total qty per item (an item may appear on several lines).
+export function qtyByItem(
+  lines: { itemId: string; qty: number }[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const l of lines) out.set(l.itemId, (out.get(l.itemId) ?? 0) + l.qty);
+  return out;
+}
+
+// Undoing a purchase must not push any stock below 0.
+export function assertCanRemove(
+  needed: Map<string, number>,
+  stock: Map<string, { stockQty: number; designNo: string }>,
+): void {
+  for (const [itemId, qty] of needed) {
+    const item = stock.get(itemId);
+    if (!item) throw new Error(`assertCanRemove: item ${itemId} not loaded.`);
+    if (item.stockQty < qty) {
+      throw new AppError(
+        409,
+        "INSUFFICIENT_STOCK",
+        `Cannot cancel: only ${item.stockQty} of ${item.designNo} left, but this bill added ${qty}.`,
+      );
+    }
+  }
+}
+
+export async function cancelPurchase(
+  businessId: string,
+  userId: string,
+  invoiceId: string,
+  input: CancelPurchaseInput,
+): Promise<typeof invoices.$inferSelect> {
+  if (!UUID_PATTERN.test(invoiceId)) {
+    throw new AppError(400, "INVALID_ID", "Invalid invoice id.");
+  }
+  return db.transaction(async (tx) => {
+    const [invoice] = await tx
+      .select()
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.id, invoiceId),
+          eq(invoices.businessId, businessId),
+          eq(invoices.docType, "purchase"),
+        ),
+      )
+      .for("update");
+    if (!invoice) {
+      throw new AppError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+    }
+    if (invoice.status === "cancelled") {
+      throw new AppError(
+        409,
+        "ALREADY_CANCELLED",
+        `Bill ${invoice.supplierInvoiceNo} is already cancelled.`,
+      );
+    }
+    const lines = await tx
+      .select({ itemId: invoiceLines.itemId, qty: invoiceLines.qty })
+      .from(invoiceLines)
+      .where(
+        and(
+          eq(invoiceLines.invoiceId, invoiceId),
+          eq(invoiceLines.businessId, businessId),
+        ),
+      );
+    const needed = qtyByItem(lines);
+    // Lock the items (deleted ones too: their stock still counts).
+    const rows = await tx
+      .select({
+        id: items.id,
+        stockQty: items.stockQty,
+        designNo: items.designNo,
+      })
+      .from(items)
+      .where(
+        and(
+          eq(items.businessId, businessId),
+          inArray(items.id, [...needed.keys()]),
+        ),
+      )
+      .for("update");
+    assertCanRemove(needed, new Map(rows.map((r) => [r.id, r])));
+
+    // All checks passed: now write.
+    for (const line of lines) {
+      await tx.insert(stockMovements).values({
+        businessId,
+        itemId: line.itemId,
+        invoiceId,
+        qtyChange: -line.qty,
+        reason: "cancel",
+        createdBy: userId,
+      });
+      await tx
+        .update(items)
+        .set({
+          stockQty: sql`${items.stockQty} - ${line.qty}`,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(items.id, line.itemId), eq(items.businessId, businessId)));
+    }
+    if (invoice.grandTotal > 0) {
+      await tx.insert(ledgerEntries).values({
+        businessId,
+        contactId: invoice.billedToContactId,
+        entryType: "cancel",
+        invoiceId,
+        date: invoice.date,
+        debit: invoice.grandTotal,
+        credit: 0,
+        narration: `Cancelled purchase bill ${invoice.supplierInvoiceNo}`,
+        createdBy: userId,
+      });
+    }
+    const [row] = await tx
+      .update(invoices)
+      .set({
+        status: "cancelled",
+        cancelledAt: new Date(),
+        cancelledBy: userId,
+        cancelReason: input.reason,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(invoices.id, invoiceId), eq(invoices.businessId, businessId)))
+      .returning();
+    if (!row) throw new Error("cancelPurchase: update returned no row.");
+    await tx.insert(auditLogs).values({
+      businessId,
+      userId,
+      tableName: "invoices",
+      recordId: invoiceId,
+      action: "cancel",
+      oldData: { status: "active" },
+      newData: { status: "cancelled", reason: input.reason },
+    });
+    return row;
+  });
 }
