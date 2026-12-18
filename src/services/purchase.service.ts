@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import {
   auditLogs,
   businesses,
@@ -22,7 +22,9 @@ import {
 import { getFinancialYear } from "../core/fy.js";
 import { db } from "../db/connection.js";
 import {
+  getInvoiceDoc,
   insertLinesAndSummary,
+  type InvoiceDoc,
   loadItemsForSale,
   toTaxLines,
 } from "./sale.service.js";
@@ -287,4 +289,43 @@ export async function createPurchase(
     }
     throw err;
   }
+}
+
+export async function getPurchase(
+  businessId: string,
+  invoiceId: string,
+): Promise<InvoiceDoc> {
+  return getInvoiceDoc(businessId, invoiceId, "purchase");
+}
+
+// search = supplier name or supplier bill no. Newest first, max 100.
+export async function listPurchases(businessId: string, search?: string) {
+  const term = search?.trim() || undefined;
+  if (term && term.length > 100) {
+    throw new AppError(400, "SEARCH_TOO_LONG", "Search is too long.");
+  }
+  return db
+    .select({
+      id: invoices.id,
+      supplierInvoiceNo: invoices.supplierInvoiceNo,
+      date: invoices.date,
+      billedToName: invoices.billedToName,
+      grandTotal: invoices.grandTotal,
+      status: invoices.status,
+    })
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.businessId, businessId),
+        eq(invoices.docType, "purchase"),
+        term
+          ? or(
+              ilike(invoices.billedToName, `%${term}%`),
+              ilike(invoices.supplierInvoiceNo, `%${term}%`),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(invoices.date), desc(invoices.createdAt))
+    .limit(100);
 }

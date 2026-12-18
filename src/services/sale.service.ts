@@ -365,14 +365,25 @@ export async function createSale(
   });
 }
 
-export async function getSale(
-  businessId: string,
-  invoiceId: string,
-): Promise<{
+export type InvoiceDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof invoiceLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
-}> {
+};
+
+export async function getSale(
+  businessId: string,
+  invoiceId: string,
+): Promise<InvoiceDoc> {
+  return getInvoiceDoc(businessId, invoiceId, "sale");
+}
+
+// One bill with lines and HSN table; only bills of the given docType.
+export async function getInvoiceDoc(
+  businessId: string,
+  invoiceId: string,
+  docType: "sale" | "purchase",
+): Promise<InvoiceDoc> {
   if (!UUID_PATTERN.test(invoiceId)) {
     throw new AppError(400, "INVALID_ID", "Invalid invoice id.");
   }
@@ -383,7 +394,7 @@ export async function getSale(
       and(
         eq(invoices.id, invoiceId),
         eq(invoices.businessId, businessId),
-        eq(invoices.docType, "sale"),
+        eq(invoices.docType, docType),
       ),
     )
     .limit(1);
