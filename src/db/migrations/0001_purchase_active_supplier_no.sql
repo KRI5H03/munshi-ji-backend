@@ -1,0 +1,2 @@
+DROP INDEX "invoices_supplier_no_uq";--> statement-breakpoint
+CREATE UNIQUE INDEX "invoices_supplier_no_uq" ON "invoices" USING btree ("business_id","billed_to_contact_id","supplier_invoice_no") WHERE "invoices"."supplier_invoice_no" is not null and "invoices"."status" = 'active';
