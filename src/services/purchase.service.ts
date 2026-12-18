@@ -13,7 +13,19 @@ import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
 import type { CreatePurchaseInput } from "../validators/invoice.validator.js";
-import type { BillTotals, BuiltLines } from "../core/bill.js";
+import {
+  buildLines,
+  computeTotals,
+  type BillTotals,
+  type BuiltLines,
+} from "../core/bill.js";
+import { getFinancialYear } from "../core/fy.js";
+import { db } from "../db/connection.js";
+import {
+  insertLinesAndSummary,
+  loadItemsForSale,
+  toTaxLines,
+} from "./sale.service.js";
 
 type ContactRow = typeof contacts.$inferSelect;
 type BusinessRow = typeof businesses.$inferSelect;
@@ -192,4 +204,87 @@ export async function writePurchaseLedgerAndAudit(
       shippingCost: a.shippingCost,
     },
   });
+}
+
+function isSupplierNoClash(err: unknown): boolean {
+  const e = err as { code?: unknown; constraint_name?: unknown; cause?: unknown };
+  const pg = (typeof e?.code === "string" ? e : e?.cause) as
+    | { code?: unknown; constraint_name?: unknown }
+    | undefined;
+  return (
+    pg?.code === "23505" && pg?.constraint_name === "invoices_supplier_no_uq"
+  );
+}
+
+export async function createPurchase(
+  businessId: string,
+  userId: string,
+  input: CreatePurchaseInput,
+): Promise<typeof invoices.$inferSelect> {
+  const { business, supplier } = await loadSupplier(
+    businessId,
+    input.supplierContactId,
+  );
+  const interState = supplier.stateCode !== business.stateCode;
+  const fy = getFinancialYear(input.date);
+  const built = buildLines(input.lines, input.discounts, input.date);
+  try {
+    return await db.transaction(async (tx) => {
+      await assertNotDuplicate(tx, businessId, supplier, input.supplierInvoiceNo);
+      const itemMap = await loadItemsForSale(
+        tx,
+        businessId,
+        input.lines.map((l) => l.itemId),
+      );
+      const totals = computeTotals(
+        toTaxLines(built, input.lines, itemMap),
+        interState,
+      );
+      const [invoice] = await tx
+        .insert(invoices)
+        .values(
+          buildPurchaseValues({
+            businessId,
+            userId,
+            input,
+            fy,
+            business,
+            supplier,
+            built,
+            totals,
+          }),
+        )
+        .returning();
+      if (!invoice) {
+        throw new Error("createPurchase: invoice insert returned no row.");
+      }
+      await insertLinesAndSummary(
+        tx,
+        businessId,
+        invoice.id,
+        input.lines,
+        built,
+        itemMap,
+        totals.taxSummary,
+      );
+      await moveStockForPurchase(tx, businessId, invoice.id, userId, input.lines);
+      await writePurchaseLedgerAndAudit(tx, {
+        businessId,
+        userId,
+        invoiceId: invoice.id,
+        supplierInvoiceNo: input.supplierInvoiceNo,
+        contactId: supplier.id,
+        date: input.date,
+        grandTotal: totals.grandTotal,
+        shippingCost: input.shippingCost,
+      });
+      return invoice;
+    });
+  } catch (err) {
+    // Two saves at the same moment: the unique index is the final guard.
+    if (isSupplierNoClash(err)) {
+      throw duplicateBillError(supplier.name, input.supplierInvoiceNo);
+    }
+    throw err;
+  }
 }
