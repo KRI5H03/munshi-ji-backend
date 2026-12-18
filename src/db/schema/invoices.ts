@@ -111,7 +111,10 @@ export const invoices = pgTable(
 
     uniqueIndex("invoices_supplier_no_uq")
       .on(table.businessId, table.billedToContactId, table.supplierInvoiceNo)
-      .where(sql`${table.supplierInvoiceNo} is not null`),
+      // Only ACTIVE bills: a cancelled purchase can be entered again.
+      .where(
+        sql`${table.supplierInvoiceNo} is not null and ${table.status} = 'active'`,
+      ),
 
     check(
       "invoices_tax_mode",

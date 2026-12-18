@@ -57,6 +57,7 @@ The token comes from login/register and lasts **7 days**. It identifies the
 | 409 | `ALREADY_EXISTS` | duplicate (email, GSTIN, design no.) | show "already exists" |
 | 409 | `INSUFFICIENT_STOCK` | not enough stock for a bill or a stock removal | show `message` |
 | 409 | `ALREADY_CANCELLED` | bill was cancelled before | show `message` |
+| 409 | `DUPLICATE_SUPPLIER_BILL` | same supplier bill number entered twice | show `message` |
 | 500 | `INTERNAL` | bug | show "Something went wrong" |
 
 Example `VALIDATION_FAILED`:
@@ -487,7 +488,98 @@ large "CANCELLED" mark. Ask for the reason in an in-page dialog first.
 
 ---
 
-## 8. Not built yet (do not call)
+## 8. Purchase bills
 
-Purchase bills · payments and ledger screen · GST summary ·
-credit / debit notes · staff users.
+A bill **from a supplier**. It has no number of ours: `serial` and
+`invoiceNo` are `null`, and the supplier's own bill number is stored in
+`supplierInvoiceNo`. The supplier is saved in the `billedTo*` fields
+(snapshot, same as a sale's customer). Response shape is the same
+`Invoice` type as sales, with `docType: "purchase"`.
+
+### `POST /api/purchases` — Firm
+Saves everything in one transaction: bill, lines, GST, stock **up**,
+ledger **credit** (we owe the supplier), audit.
+
+| Field | Required | Rule |
+|---|---|---|
+| `date` | yes | `YYYY-MM-DD` |
+| `supplierContactId` | yes | uuid; contact must be `supplier` or `both` |
+| `supplierInvoiceNo` | yes | 1–50, trimmed and uppercased (`" sv/42 "` → `"SV/42"`) |
+| `lines` | yes | 1–50 lines, same as sales (`itemId`, `qty`, `rate` in paise) |
+| `discounts` | no | 0–2 milli-percent values, default `[]` |
+| `shippingCost` | no | paise, whole number ≥ 0, default `0` |
+| `transportType` | no | ≤ 50 |
+| `grRrNo` | no | ≤ 50 |
+| `transport` | no | ≤ 100 |
+| `vehicleNo` | no | ≤ 20 (uppercased) |
+| `station` | no | ≤ 100 |
+
+GST: same engine as sales. Supplier's state ≠ firm's state → `igst`;
+same state → `cgst` + `sgst`. `placeOfSupply` = the firm's state code.
+
+⚠️ `shippingCost` and `transportType` are **stored only**. Shipping is
+**not** added to taxable value, GST or `grandTotal` (to be confirmed with
+the business). Show it on the bill as a separate line.
+
+Example: 100 pcs × ₹850, supplier in Gujarat (24), firm in UP (09):
+taxable `8500000`, `igst 425000` (5%), `grandTotal 8925000` (₹89,250).
+
+→ `201 { "invoice": Invoice }`
+
+Errors:
+| Code | When |
+|---|---|
+| `400 VALIDATION_FAILED` | bad body |
+| `400 NOT_A_SUPPLIER` | contact is a customer |
+| `400 ITEM_NOT_FOUND` | an item is missing or deleted |
+| `400 INVALID_ID` / `404 CONTACT_NOT_FOUND` | bad contact |
+| `409 DUPLICATE_SUPPLIER_BILL` | "Bill SV-1 from SURAT FABRICS is already entered." |
+
+The same supplier bill number can be used again **only after** the earlier
+bill with that number was cancelled.
+
+### `GET /api/purchases?search=` — Firm
+`search` (≤ 100) matches **supplier name or supplier bill no.**
+Newest first, max 100.
+
+→ `200`
+```json
+{
+  "purchases": [
+    { "id": "uuid", "supplierInvoiceNo": "SV-1", "date": "2026-11-16",
+      "billedToName": "SURAT FABRICS", "grandTotal": 8925000, "status": "active" }
+  ]
+}
+```
+
+Error: `400 SEARCH_TOO_LONG`.
+
+### `GET /api/purchases/:id` — Firm
+→ `200 { "invoice": Invoice, "lines": InvoiceLine[], "taxSummary": TaxRow[] }`
+(same shapes as sales).
+
+Errors: `400 INVALID_ID`, `404 INVOICE_NOT_FOUND` (also for a sale's id).
+
+### `POST /api/purchases/:id/cancel` — Owner
+| Field | Type | Rule |
+|---|---|---|
+| `reason` | string | required, 1–200 chars |
+
+In one transaction: stock goes back **down** for every line, the
+supplier's ledger gets a matching **debit**, status becomes `cancelled`,
+audit log records who and why. If any item now has less stock than this
+bill added (some was already sold), **nothing** is cancelled.
+
+→ `200 { "invoice": Invoice }`
+
+Errors: `400 VALIDATION_FAILED`, `400 INVALID_ID`, `403 FORBIDDEN` (staff),
+`404 INVOICE_NOT_FOUND`, `409 ALREADY_CANCELLED`,
+`409 INSUFFICIENT_STOCK` ("Cannot cancel: only 40 of BC-101 left, but this
+bill added 100.").
+
+---
+
+## 9. Not built yet (do not call)
+
+Payments and ledger screen · GST summary · credit / debit notes ·
+staff users.

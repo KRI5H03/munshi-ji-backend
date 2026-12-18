@@ -35,7 +35,7 @@ import {
   type BuiltLines,
 } from "../core/bill.js";
 import { formatInvoiceNo } from "../core/invoiceNumber.js";
-import type { TaxSummaryRow } from "../core/tax.js";
+import type { TaxLine, TaxSummaryRow } from "../core/tax.js";
 import { getFinancialYear } from "../core/fy.js";
 import { db } from "../db/connection.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
@@ -187,6 +187,25 @@ export function buildInvoiceValues(a: InvoiceArgs): InvoiceInsert {
   };
 }
 
+export function toTaxLines(
+  built: BuiltLines,
+  inputs: { itemId: string }[],
+  itemMap: Map<string, ItemRow>,
+): TaxLine[] {
+  return built.lines.map((line, i) => {
+    const itemId = inputs[i]?.itemId;
+    const item = itemId ? itemMap.get(itemId) : undefined;
+    if (!item) {
+      throw new Error(`toTaxLines: item missing at line ${i}.`);
+    }
+    return {
+      hsnCode: item.hsnCode,
+      gstRateBp: line.gstRateBp,
+      taxable: line.taxable,
+    };
+  });
+}
+
 export async function insertLinesAndSummary(
   tx: Tx,
   businessId: string,
@@ -299,20 +318,10 @@ export async function createSale(
     );
     checkStock(input.lines, itemMap);
 
-    const taxLines = built.lines.map((line, i) => {
-      const itemId = input.lines[i]?.itemId;
-      const item = itemId ? itemMap.get(itemId) : undefined;
-      if (!item) {
-        throw new Error(`createSale: item missing at line ${i}.`);
-      }
-      return {
-        hsnCode: item.hsnCode,
-        gstRateBp: line.gstRateBp,
-        taxable: line.taxable,
-      };
-    });
-
-    const totals = computeTotals(taxLines, interState);
+    const totals = computeTotals(
+      toTaxLines(built, input.lines, itemMap),
+      interState,
+    );
     const serial = await nextSerial(tx, businessId, "sale", fy);
     const [invoice] = await tx
       .insert(invoices)
@@ -356,14 +365,25 @@ export async function createSale(
   });
 }
 
-export async function getSale(
-  businessId: string,
-  invoiceId: string,
-): Promise<{
+export type InvoiceDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof invoiceLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
-}> {
+};
+
+export async function getSale(
+  businessId: string,
+  invoiceId: string,
+): Promise<InvoiceDoc> {
+  return getInvoiceDoc(businessId, invoiceId, "sale");
+}
+
+// One bill with lines and HSN table; only bills of the given docType.
+export async function getInvoiceDoc(
+  businessId: string,
+  invoiceId: string,
+  docType: "sale" | "purchase",
+): Promise<InvoiceDoc> {
   if (!UUID_PATTERN.test(invoiceId)) {
     throw new AppError(400, "INVALID_ID", "Invalid invoice id.");
   }
@@ -374,7 +394,7 @@ export async function getSale(
       and(
         eq(invoices.id, invoiceId),
         eq(invoices.businessId, businessId),
-        eq(invoices.docType, "sale"),
+        eq(invoices.docType, docType),
       ),
     )
     .limit(1);
