@@ -31,6 +31,15 @@ one after the other (stacked).
 `"YYYY-MM-DD"` strings, e.g. `"2026-11-16"`. Timestamps (`createdAt`,
 `updatedAt`, `deletedAt`) are ISO strings in UTC.
 
+### Lists are paged
+Every list (`/sales`, `/purchases`, `/contacts`, `/items`, the party page)
+takes `?page=1&pageSize=50` (page from 1; pageSize default 50, max 100,
+bigger is capped) and `?q=` (the search box; the older `?search=` still
+works, ≤ 100 chars, `%` and `_` match as typed). Search, filters and sort
+run on the server over **every** row; the answer is one page plus
+`"page"`, `"pageSize"` and `"total"` (rows matching, over all pages).
+Bad values: `400 INVALID_PAGING`, `400 INVALID_SORT`, `400 SEARCH_TOO_LONG`.
+
 ### Headers
 | Header | When |
 |---|---|
@@ -240,13 +249,15 @@ Errors: `400 VALIDATION_FAILED` ("Give either a GSTIN or a state code."),
 `400 STATE_MISMATCH`, `400 INVALID_STATE`, `409 ALREADY_EXISTS` (same GSTIN
 already saved in this firm).
 
-### `GET /api/contacts?search=` — Firm
-`search` (optional, ≤ 100) matches **name or city**, case-insensitive.
-Sorted A–Z by name, max 50, deleted contacts hidden.
+### `GET /api/contacts?q=&type=all|customers|suppliers&page=&pageSize=` — Firm
+`q` (optional, ≤ 100) matches **name or city**, case-insensitive.
+`type`: `customers` = customer + both, `suppliers` = supplier + both.
+Sorted A–Z by name, paged, deleted contacts hidden.
 
-→ `200 { "contacts": Contact[] }` (empty list = `[]`, not an error)
+→ `200 { "contacts": Contact[], "page": 1, "pageSize": 50, "total": 120 }`
+(empty list = `[]`, not an error)
 
-Error: `400 SEARCH_TOO_LONG`.
+Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_PAGING`.
 
 ### `GET /api/contacts/:id` — Firm
 → `200 { "contact": Contact }`
@@ -299,11 +310,10 @@ type Item = {
 
 Errors: `400 VALIDATION_FAILED`, `409 ALREADY_EXISTS` (design no. taken).
 
-### `GET /api/items?search=` — Firm
-`search` matches **description or design no.** Sorted A–Z by description,
-max 50.
+### `GET /api/items?q=&page=&pageSize=` — Firm
+`q` matches **description or design no.** Sorted A–Z by description, paged.
 
-→ `200 { "items": Item[] }`
+→ `200 { "items": Item[], "page": 1, "pageSize": 50, "total": 55 }`
 
 ### `GET /api/items/:id` — Firm
 → `200 { "item": Item }` · Errors: `400 INVALID_ID`, `404 ITEM_NOT_FOUND`.
@@ -418,9 +428,9 @@ type Invoice = {
 Same state as the firm → `cgst` + `sgst` (equal), `igst = 0`.
 Different state → `igst` only.
 
-### `GET /api/sales?search=` — Firm
-`search` matches **customer name or bill number**. Newest first, max 100.
-Light rows only, for the bill list:
+### `GET /api/sales?q=&sort=newest|oldest&page=&pageSize=` — Firm
+`q` matches **customer name or bill number**. Newest first by default
+(`sort=oldest` flips it), paged. Light rows only, for the bill list:
 
 → `200`
 ```json
@@ -428,9 +438,14 @@ Light rows only, for the bill list:
   "sales": [
     { "id": "uuid", "invoiceNo": "2/2026-27", "date": "2026-11-16",
       "billedToName": "VISHAL GARMENTS", "grandTotal": 89300, "status": "active" }
-  ]
+  ],
+  "page": 1, "pageSize": 50, "total": 5653
 }
 ```
+
+### `GET /api/sales/day?date=YYYY-MM-DD` — Firm
+Bills today / Sales today: active sale bills on that date, over every bill.
+→ `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE`.
 
 ### `GET /api/sales/:id` — Firm
 Everything needed to show or print one bill.
@@ -591,9 +606,9 @@ Errors:
 The same supplier bill number can be used again **only after** the earlier
 bill with that number was cancelled.
 
-### `GET /api/purchases?search=` — Firm
-`search` (≤ 100) matches **supplier name or supplier bill no.**
-Newest first, max 100.
+### `GET /api/purchases?q=&sort=newest|oldest&page=&pageSize=` — Firm
+`q` (≤ 100) matches **supplier name or supplier bill no.**
+Newest first by default, paged.
 
 → `200`
 ```json
@@ -601,7 +616,8 @@ Newest first, max 100.
   "purchases": [
     { "id": "uuid", "supplierInvoiceNo": "SV-1", "date": "2026-11-16",
       "billedToName": "SURAT FABRICS", "grandTotal": 8925000, "status": "active" }
-  ]
+  ],
+  "page": 1, "pageSize": 50, "total": 3
 }
 ```
 
@@ -727,9 +743,19 @@ Errors: `400 VALIDATION_FAILED`, `400 FUTURE_DATE`, `400 NOT_A_CUSTOMER`,
 `{ "reason": "1–200 chars" }` → `200 { "payment": Payment }`.
 Errors: `403 FORBIDDEN`, `404 PAYMENT_NOT_FOUND`, `409 ALREADY_CANCELLED`.
 
-### `GET /api/contacts/:id/account?order=newest|oldest` — Firm
-The party page. `asCustomer` is set for `customer`/`both`, `asSupplier` for
-`supplier`/`both` (two separate sections, never combined).
+### `GET /api/contacts/:id/account?tab=&side=&sort=&page=&pageSize=&all=` — Firm
+The party page: summary cards plus **one page of one tab**.
+`asCustomer` is set for `customer`/`both`, `asSupplier` for
+`supplier`/`both`. Owed, oldest unpaid and the running balance are worked
+out over every bill and ledger line; only `list` is paged.
+
+- `tab`: `sales` (customers) | `purchases` (suppliers) | `statement`. A tab
+  the party does not have falls back to its first tab; `tab` in the answer
+  says which one was sent.
+- `side`: `customer` | `supplier`, which ledger the Statement shows
+  (only matters for a `both` party; never combined).
+- `sort`: `newest` (default) | `oldest` (the older `order=` still works).
+- `all=1`: the whole statement in one go, for Print.
 
 ```json
 {
@@ -739,26 +765,33 @@ The party page. `asCustomer` is set for `customer`/`both`, `asSupplier` for
     "owed": 330000, "surplus": 0,
     "oldestUnpaidDate": "2026-11-08", "overdue": false,
     "lastPayment": { "date": "2026-11-20", "amount": 300000, "receiptNo": "R-1/2026-27" },
-    "bills": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
-                "total": 210000, "paid": 210000, "due": 0,
-                "state": "paid", "paymentId": null }],
-    "payments": [{ "id": "…", "receiptNo": "R-1/2026-27", "amount": 300000, "kasar": 0,
-                   "mode": "cash", "status": "active", … }],
-    "statement": [{ "date": "2026-11-01", "particulars": "Sale bill 1/2026-27",
-                    "debit": 210000, "credit": 0, "balance": 210000,
-                    "invoiceId": "…", "paymentId": null }]
+    "billCount": 45,
+    "unpaidBills": [AccountBill]     // oldest first, due > 0: what Receive payment clears
   },
-  "asSupplier": null
+  "asSupplier": null,
+  "tab": "sales", "side": "customer", "order": "newest",
+  "list": {
+    "rows": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
+               "total": 210000, "paid": 210000, "due": 0,
+               "state": "paid", "paymentId": null }],
+    "page": 1, "pageSize": 50, "total": 45
+  },
+  "payments": [],   // statement tab: payments whose lines are on this page
+  "totals": null    // statement tab: { "debit", "credit", "closing" } over every line
 }
 ```
+Statement rows: `{ "date", "particulars", "debit", "credit", "balance",
+"invoiceId", "paymentId" }`.
 - `state`: `paid` | `part_paid` | `unpaid` | `cancelled`.
 - `overdue`: customers only, oldest unpaid bill more than 60 days old.
-- `statement.balance` is running debit − credit: positive = they owe us
-  (Dr); negative = we owe them / advance (Cr). Its last row equals
+- `balance` is running debit − credit, oldest first: positive = they owe us
+  (Dr); negative = we owe them / advance (Cr). `totals.closing` equals
   `owed − surplus` (customers) or `−owed` (suppliers).
+- Errors: `400 INVALID_TAB`, `400 INVALID_SIDE`, `400 INVALID_SORT`,
+  `400 INVALID_PAGING`, `404 CONTACT_NOT_FOUND`.
 
 `GET /api/contacts?withDues=1` adds `dues: { owed, surplus,
-oldestUnpaidDate, overdue, supplierOwed }` to each contact.
+oldestUnpaidDate, overdue, supplierOwed }` to each contact on the page.
 
 ---
 
