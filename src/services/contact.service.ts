@@ -1,4 +1,5 @@
-import { and, eq, ilike, isNull, or, asc } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, isNull, or, asc } from "drizzle-orm";
+import { likePattern, type Page, type Paging } from "../core/paging.js";
 import { isValidStateCode } from "../config/states.js";
 import { db } from "../db/connection.js";
 import { contacts } from "../db/schema/index.js";
@@ -51,38 +52,39 @@ export async function createContact(
   return row;
 }
 
+export type ContactFilter = "all" | "customers" | "suppliers";
+
+/**
+ * Customers list, A to Z. Search (name or city) and the type filter run over every party;
+ * one page comes back. "Both" parties show under Customers and under Suppliers.
+ */
 export async function listContacts(
   businessId: string,
-  search?: string,
-): Promise<(typeof contacts.$inferSelect)[]> {
-  // Step 1: clean the search
-  const term = search?.trim() || undefined;
-
-  // Step 2: guard
-  if (!(!term || term.length <= 100)) {
-    throw new AppError(400, "SEARCH_TOO_LONG", "Search is too long.");
-  }
-
-  // Step 3 + 4: query
-  const rows = await db
-    .select()
-    .from(contacts)
-    .where(
-      and(
-        eq(contacts.businessId, businessId),
-        isNull(contacts.deletedAt),
-        term
-          ? or(
-              ilike(contacts.name, `%${term}%`),
-              ilike(contacts.city, `%${term}%`),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(asc(contacts.name))
-    .limit(50);
-
-  return rows;
+  search: string | undefined,
+  paging: Paging,
+  filter: ContactFilter = "all",
+): Promise<Page<typeof contacts.$inferSelect>> {
+  const where = and(
+    eq(contacts.businessId, businessId),
+    isNull(contacts.deletedAt),
+    search ? or(ilike(contacts.name, likePattern(search)), ilike(contacts.city, likePattern(search))) : undefined,
+    filter === "customers"
+      ? inArray(contacts.contactType, ["customer", "both"])
+      : filter === "suppliers"
+        ? inArray(contacts.contactType, ["supplier", "both"])
+        : undefined,
+  );
+  const [rows, [counted]] = await Promise.all([
+    db
+      .select()
+      .from(contacts)
+      .where(where)
+      .orderBy(asc(contacts.name), asc(contacts.id))
+      .limit(paging.pageSize)
+      .offset(paging.offset),
+    db.select({ n: count() }).from(contacts).where(where),
+  ]);
+  return { rows, page: paging.page, pageSize: paging.pageSize, total: counted?.n ?? 0 };
 }
 
 export async function getContact(

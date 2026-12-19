@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { parsePaging, parseSearch } from "../core/paging.js";
 import {
   adjustStock,
   createItem,
@@ -26,13 +27,12 @@ export async function listItemsController(
   req: Request,
   res: Response,
 ): Promise<void> {
-  const search =
-    typeof req.query.search === "string" ? req.query.search : undefined;
   if (!req.businessId) {
     throw new Error("listItemsController: requireTenant must run first.");
   }
-  const rows = await listItems(req.businessId, search);
-  res.status(200).json({ items: rows });
+  // GET /items?q=&page=&pageSize= — A to Z, one page, with the total over every match.
+  const p = await listItems(req.businessId, parseSearch(req.query.q ?? req.query.search), parsePaging(req.query));
+  res.status(200).json({ items: p.rows, page: p.page, pageSize: p.pageSize, total: p.total });
 }
 
 export async function getItemController(
