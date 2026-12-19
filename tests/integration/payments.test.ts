@@ -206,6 +206,10 @@ describe.skipIf(!run)("payments (Postgres)", () => {
   it("supplier: Not paid, then Mark as paid (once only, even in parallel)", async () => {
     const p = await purchase("PAY-2");
     expect((await account(supplierId)).asSupplier).toMatchObject({ owed: p.grandTotal, oldestUnpaidDate: "2026-11-05" });
+    expect(await code(markPurchasePaid(businessId, userId, p.id, { date: "2026-11-04", mode: "cash" }))).toBe("PAID_BEFORE_BILL");
+    expect(await code(markPurchasePaid(businessId, userId, p.id, { date: "2026-11-05", mode: "cash" }).then(async (x) => {
+      await cancelPayment(businessId, userId, x.id, { reason: "same-day check" });
+    }))).toBe("OK"); // the bill date itself is fine
     const tries = await Promise.all([1, 2, 3].map(() => code(markPurchasePaid(businessId, userId, p.id, { date: "2026-11-10", mode: "cash" }))));
     expect(tries.sort()).toEqual(["ALREADY_PAID", "ALREADY_PAID", "OK"]);
     const acc = (await account(supplierId)).asSupplier!;

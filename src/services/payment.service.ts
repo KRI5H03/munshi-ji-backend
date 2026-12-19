@@ -218,6 +218,13 @@ export async function markPurchasePaid(
     if (invoice.grandTotal <= 0) {
       throw new AppError(409, "NOTHING_TO_PAY", `Bill ${invoice.supplierInvoiceNo} is ₹0.`);
     }
+    if (input.date < invoice.date) {
+      throw new AppError(
+        400,
+        "PAID_BEFORE_BILL",
+        `Paid date cannot be before the bill date (${invoice.date}).`,
+      );
+    }
     if (await activePurchasePayment(tx, businessId, invoiceId)) {
       throw new AppError(409, "ALREADY_PAID", `Bill ${invoice.supplierInvoiceNo} is already paid.`);
     }
