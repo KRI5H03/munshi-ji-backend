@@ -4,7 +4,9 @@ import {
   createSale,
   getSale,
   listSales,
+  salesOnDay,
 } from "../services/sale.service.js";
+import { parseListQuery } from "../core/paging.js";
 import { AppError } from "../utils/AppError.js";
 
 export async function createSaleController(
@@ -34,16 +36,25 @@ export async function getSaleController(
   res.status(200).json(sale);
 }
 
+// GET /sales?q=&sort=newest|oldest&page=&pageSize= — one page, with the total over every match.
 export async function listSalesController(
   req: Request,
   res: Response,
 ): Promise<void> {
-  const search =
-    typeof req.query.search === "string" ? req.query.search : undefined;
   if (!req.businessId)
     throw new Error("listSalesController: requireTenant must run first.");
-  const rows = await listSales(req.businessId, search);
-  res.status(200).json({ sales: rows });
+  const p = await listSales(req.businessId, parseListQuery(req.query));
+  res.status(200).json({ sales: p.rows, page: p.page, pageSize: p.pageSize, total: p.total });
+}
+
+// GET /sales/day?date=YYYY-MM-DD — count and total of that day's active bills.
+export async function salesOnDayController(req: Request, res: Response): Promise<void> {
+  if (!req.businessId) throw new Error("salesOnDayController: requireTenant must run first.");
+  const date = typeof req.query.date === "string" ? req.query.date : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new AppError(400, "INVALID_DATE", "date must be YYYY-MM-DD.");
+  }
+  res.status(200).json(await salesOnDay(req.businessId, date));
 }
 
 export async function cancelSaleController(

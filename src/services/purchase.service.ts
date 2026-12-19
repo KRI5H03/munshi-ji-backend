@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { likePattern, type ListQuery } from "../core/paging.js";
 import {
   auditLogs,
   businesses,
@@ -457,35 +458,34 @@ export async function getPurchase(
 }
 
 // search = supplier name or supplier bill no. Newest first, max 100.
-export async function listPurchases(businessId: string, search?: string) {
-  const term = search?.trim() || undefined;
-  if (term && term.length > 100) {
-    throw new AppError(400, "SEARCH_TOO_LONG", "Search is too long.");
-  }
-  return db
-    .select({
-      id: invoices.id,
-      supplierInvoiceNo: invoices.supplierInvoiceNo,
-      date: invoices.date,
-      billedToName: invoices.billedToName,
-      grandTotal: invoices.grandTotal,
-      status: invoices.status,
-    })
-    .from(invoices)
-    .where(
-      and(
-        eq(invoices.businessId, businessId),
-        eq(invoices.docType, "purchase"),
-        term
-          ? or(
-              ilike(invoices.billedToName, `%${term}%`),
-              ilike(invoices.supplierInvoiceNo, `%${term}%`),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(desc(invoices.date), desc(invoices.createdAt))
-    .limit(100);
+/** Purchases list: search (supplier name or supplier bill no.) and sort run over every purchase. */
+export async function listPurchases(businessId: string, q: ListQuery) {
+  const where = and(
+    eq(invoices.businessId, businessId),
+    eq(invoices.docType, "purchase"),
+    q.search
+      ? or(ilike(invoices.billedToName, likePattern(q.search)), ilike(invoices.supplierInvoiceNo, likePattern(q.search)))
+      : undefined,
+  );
+  const dir = q.order === "oldest" ? asc : desc;
+  const [rows, [counted]] = await Promise.all([
+    db
+      .select({
+        id: invoices.id,
+        supplierInvoiceNo: invoices.supplierInvoiceNo,
+        date: invoices.date,
+        billedToName: invoices.billedToName,
+        grandTotal: invoices.grandTotal,
+        status: invoices.status,
+      })
+      .from(invoices)
+      .where(where)
+      .orderBy(dir(invoices.date), dir(invoices.createdAt), dir(invoices.id))
+      .limit(q.paging.pageSize)
+      .offset(q.paging.offset),
+    db.select({ n: count() }).from(invoices).where(where),
+  ]);
+  return { rows, page: q.paging.page, pageSize: q.paging.pageSize, total: counted?.n ?? 0 };
 }
 
 // Total qty per item (an item may appear on several lines).

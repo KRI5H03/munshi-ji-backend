@@ -8,7 +8,9 @@ import {
   ilike,
   or,
   desc,
+  count,
 } from "drizzle-orm";
+import { likePattern, type ListQuery, type Page } from "../core/paging.js";
 import {
   auditLogs,
   businesses,
@@ -427,35 +429,59 @@ export async function getInvoiceDoc(
   return { invoice, lines, taxSummary };
 }
 
-export async function listSales(businessId: string, search?: string) {
-  const term = search?.trim() || undefined;
-  if (!(!term || term?.length <= 100)) {
-    throw new AppError(400, "SEARCH_TOO_LONG", "Search is too long.");
-  }
-  return db
-    .select({
-      id: invoices.id,
-      invoiceNo: invoices.invoiceNo,
-      date: invoices.date,
-      billedToName: invoices.billedToName,
-      grandTotal: invoices.grandTotal,
-      status: invoices.status,
-    })
+/** Bills list: search (customer name or bill no.) and sort run over every bill; one page comes back. */
+export async function listSales(businessId: string, q: ListQuery): Promise<Page<SaleListRow>> {
+  const where = and(
+    eq(invoices.businessId, businessId),
+    eq(invoices.docType, "sale"),
+    q.search
+      ? or(ilike(invoices.billedToName, likePattern(q.search)), ilike(invoices.invoiceNo, likePattern(q.search)))
+      : undefined,
+  );
+  const dir = q.order === "oldest" ? asc : desc;
+  const [rows, [counted]] = await Promise.all([
+    db
+      .select({
+        id: invoices.id,
+        invoiceNo: invoices.invoiceNo,
+        date: invoices.date,
+        billedToName: invoices.billedToName,
+        grandTotal: invoices.grandTotal,
+        status: invoices.status,
+      })
+      .from(invoices)
+      .where(where)
+      .orderBy(dir(invoices.date), dir(invoices.serial), dir(invoices.id))
+      .limit(q.paging.pageSize)
+      .offset(q.paging.offset),
+    db.select({ n: count() }).from(invoices).where(where),
+  ]);
+  return { rows, page: q.paging.page, pageSize: q.paging.pageSize, total: counted?.n ?? 0 };
+}
+
+export type SaleListRow = {
+  id: string;
+  invoiceNo: string | null;
+  date: string;
+  billedToName: string;
+  grandTotal: number;
+  status: "active" | "cancelled";
+};
+
+/** Bills today / Sales today: active sale bills on one date, over every bill (not one page). */
+export async function salesOnDay(businessId: string, date: string): Promise<{ count: number; total: number }> {
+  const [row] = await db
+    .select({ n: count(), total: sql<string>`coalesce(sum(${invoices.grandTotal}), 0)` })
     .from(invoices)
     .where(
       and(
         eq(invoices.businessId, businessId),
         eq(invoices.docType, "sale"),
-        term
-          ? or(
-              ilike(invoices.billedToName, `%${term}%`),
-              ilike(invoices.invoiceNo, `%${term}%`),
-            )
-          : undefined,
+        eq(invoices.status, "active"),
+        eq(invoices.date, date),
       ),
-    )
-    .orderBy(desc(invoices.date), desc(invoices.serial))
-    .limit(100);
+    );
+  return { count: row?.n ?? 0, total: Number(row?.total ?? 0) };
 }
 
 export async function cancelSale(

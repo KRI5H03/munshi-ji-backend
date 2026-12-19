@@ -11,6 +11,7 @@ import {
   createSaleController,
   getSaleController,
   listSalesController,
+  salesOnDayController,
 } from "../controllers/sale.controller.js";
 
 const router = Router();
@@ -23,6 +24,7 @@ router.post(
   createSaleController,
 );
 router.get("/", requireAuth, requireTenant, listSalesController);
+router.get("/day", requireAuth, requireTenant, salesOnDayController);
 router.get("/:id", requireAuth, requireTenant, getSaleController);
 router.post(
   "/:id/cancel",

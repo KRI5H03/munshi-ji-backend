@@ -1,4 +1,5 @@
-import { and, eq, ilike, isNull, or, asc, sql } from "drizzle-orm";
+import { and, count, eq, ilike, isNull, or, asc, sql } from "drizzle-orm";
+import { likePattern, type Page, type Paging } from "../core/paging.js";
 import { db } from "../db/connection.js";
 import { auditLogs, items, stockMovements } from "../db/schema/index.js";
 import { AppError } from "../utils/AppError.js";
@@ -42,32 +43,28 @@ export async function createItem(
   });
 }
 
+/** Items list, A to Z by description. Search (description or design no.) runs over every item. */
 export async function listItems(
   businessId: string,
-  search?: string,
-): Promise<(typeof items.$inferSelect)[]> {
-  const term = search?.trim() || undefined;
-  if (!(!term || term.length <= 100)) {
-    throw new AppError(400, "SEARCH_TOO_LONG", "Search is too long.");
-  }
-  const rows = await db
-    .select()
-    .from(items)
-    .where(
-      and(
-        eq(items.businessId, businessId),
-        isNull(items.deletedAt),
-        term
-          ? or(
-              ilike(items.description, `%${term}%`),
-              ilike(items.designNo, `%${term}%`),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(asc(items.description))
-    .limit(50);
-  return rows;
+  search: string | undefined,
+  paging: Paging,
+): Promise<Page<typeof items.$inferSelect>> {
+  const where = and(
+    eq(items.businessId, businessId),
+    isNull(items.deletedAt),
+    search ? or(ilike(items.description, likePattern(search)), ilike(items.designNo, likePattern(search))) : undefined,
+  );
+  const [rows, [counted]] = await Promise.all([
+    db
+      .select()
+      .from(items)
+      .where(where)
+      .orderBy(asc(items.description), asc(items.id))
+      .limit(paging.pageSize)
+      .offset(paging.offset),
+    db.select({ n: count() }).from(items).where(where),
+  ]);
+  return { rows, page: paging.page, pageSize: paging.pageSize, total: counted?.n ?? 0 };
 }
 
 export async function getItem(

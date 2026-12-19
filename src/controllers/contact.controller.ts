@@ -1,5 +1,7 @@
-import { duesFor, getAccount } from "../services/account.service.js";
+import { duesFor, getAccountPage } from "../services/account.service.js";
 import type { Request, Response } from "express";
+import { parseOrder, parsePaging, parseSearch } from "../core/paging.js";
+import { AppError } from "../utils/AppError.js";
 import {
   createContact,
   deleteContact,
@@ -15,40 +17,53 @@ export async function createContactController(req: Request, res: Response) {
   res.status(201).json(contact);
 }
 
+// GET /contacts?q=&type=all|customers|suppliers&page=&pageSize=&withDues=1
 export async function listContactsController(
   req: Request,
   res: Response,
 ): Promise<void> {
-  // 1. read the search word from the URL
-  const search =
-    typeof req.query.search === "string" ? req.query.search : undefined;
-
-  // 2. make sure the tenant middleware ran
   if (!req.businessId) {
-    throw new Error("createContactController: requireTenant must run first.");
+    throw new Error("listContactsController: requireTenant must run first.");
   }
+  const type = req.query.type ?? "all";
+  if (type !== "all" && type !== "customers" && type !== "suppliers") {
+    throw new AppError(400, "INVALID_FILTER", "type must be all, customers or suppliers.");
+  }
+  const p = await listContacts(req.businessId, parseSearch(req.query.q ?? req.query.search), parsePaging(req.query), type);
+  const meta = { page: p.page, pageSize: p.pageSize, total: p.total };
 
-  // 3. call the service
-  const rows = await listContacts(req.businessId, search);
-
-  // 4. ?withDues=1 (Customers list): add what each party owes, calculated now
+  // ?withDues=1 (Customers list): add what each party on this page owes, calculated now
   if (req.query.withDues === "1") {
-    const dues = await duesFor(req.businessId, rows.map((r) => r.id));
-    res.status(200).json({ contacts: rows.map((r) => ({ ...r, dues: dues.get(r.id) })) });
+    const dues = await duesFor(req.businessId, p.rows.map((r) => r.id));
+    res.status(200).json({ contacts: p.rows.map((r) => ({ ...r, dues: dues.get(r.id) })), ...meta });
     return;
   }
-
-  // 5. send the answer
-  res.status(200).json({ contacts: rows });
+  res.status(200).json({ contacts: p.rows, ...meta });
 }
 
-// GET /contacts/:id/account?order=newest|oldest — the party page.
+// GET /contacts/:id/account?tab=sales|purchases|statement&side=customer|supplier&sort=newest|oldest&page=&pageSize=&all=1
+// The party page: summary cards plus one page of the chosen tab. all=1 (Print) sends the whole statement.
 export async function getAccountController(req: Request, res: Response): Promise<void> {
   if (!req.businessId) throw new Error("getAccountController: requireTenant must run first.");
   const id = typeof req.params.id === "string" ? req.params.id : undefined;
   if (!id) throw new Error("getAccountController: route needs :id.");
-  const order = req.query.order === "oldest" ? "oldest" : "newest";
-  res.status(200).json(await getAccount(req.businessId, id, order));
+  const tab = req.query.tab;
+  if (tab !== undefined && tab !== "sales" && tab !== "purchases" && tab !== "statement") {
+    throw new AppError(400, "INVALID_TAB", "tab must be sales, purchases or statement.");
+  }
+  const side = req.query.side;
+  if (side !== undefined && side !== "customer" && side !== "supplier") {
+    throw new AppError(400, "INVALID_SIDE", "side must be customer or supplier.");
+  }
+  res.status(200).json(
+    await getAccountPage(req.businessId, id, {
+      tab,
+      side,
+      order: parseOrder(req.query.sort ?? req.query.order),
+      paging: parsePaging(req.query),
+      all: req.query.all === "1",
+    }),
+  );
 }
 
 export async function getContactController(

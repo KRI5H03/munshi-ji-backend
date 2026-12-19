@@ -6,6 +6,7 @@ import {
   listPurchases,
 } from "../services/purchase.service.js";
 import { AppError } from "../utils/AppError.js";
+import { parseListQuery } from "../core/paging.js";
 
 export async function createPurchaseController(
   req: Request,
@@ -39,10 +40,8 @@ export async function listPurchasesController(
 ): Promise<void> {
   if (!req.businessId)
     throw new Error("listPurchasesController: requireTenant must run first.");
-  const search =
-    typeof req.query.search === "string" ? req.query.search : undefined;
-  const rows = await listPurchases(req.businessId, search);
-  res.status(200).json({ purchases: rows });
+  const p = await listPurchases(req.businessId, parseListQuery(req.query));
+  res.status(200).json({ purchases: p.rows, page: p.page, pageSize: p.pageSize, total: p.total });
 }
 
 export async function cancelPurchaseController(

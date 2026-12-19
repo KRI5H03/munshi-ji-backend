@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { invoices, ledgerEntries, payments } from "../db/schema/index.js";
 import { db } from "../db/connection.js";
 import { getContact } from "./contact.service.js";
+import { slicePage, type Page, type Paging } from "../core/paging.js";
 import {
   allocateFifo,
   isOverdue,
@@ -271,3 +272,82 @@ export async function duesFor(businessId: string, contactIds: string[]): Promise
   return out;
 }
 
+
+// ---------------------------------------------------------------------------
+// The party page, paged: GET /contacts/:id/account?tab=&side=&sort=&page=&pageSize=
+// Dues and the running balance are worked out over EVERY bill and ledger line;
+// only the list that comes back is one page.
+
+export type AccountTab = "sales" | "purchases" | "statement";
+
+export type AccountQuery = {
+  tab?: AccountTab | undefined;
+  side?: Side | undefined; // which ledger the Statement tab shows; only matters for a "both" party
+  order: Order;
+  paging: Paging;
+  all?: boolean; // Print: the whole statement, not one page
+};
+
+export type SideSummary = {
+  owed: number;
+  surplus: number;
+  oldestUnpaidDate: string | null;
+  overdue: boolean;
+  lastPayment: AccountSide["lastPayment"];
+  billCount: number;
+  unpaidBills: AccountBill[]; // oldest first; what Receive payment clears
+};
+
+function summaryOf(s: AccountSide, order: Order): SideSummary {
+  const oldestFirst = order === "oldest" ? s.bills : [...s.bills].reverse();
+  return {
+    owed: s.owed,
+    surplus: s.surplus,
+    oldestUnpaidDate: s.oldestUnpaidDate,
+    overdue: s.overdue,
+    lastPayment: s.lastPayment,
+    billCount: s.bills.length,
+    unpaidBills: oldestFirst.filter((b) => b.due > 0),
+  };
+}
+
+export async function getAccountPage(businessId: string, contactId: string, q: AccountQuery) {
+  const full = await getAccount(businessId, contactId, q.order);
+  const { contact, today, asCustomer, asSupplier } = full;
+
+  // A tab the party does not have falls back to the first one it has.
+  const tabs: AccountTab[] = [...(asCustomer ? ["sales" as const] : []), ...(asSupplier ? ["purchases" as const] : []), "statement"];
+  const tab: AccountTab = q.tab && tabs.includes(q.tab) ? q.tab : tabs[0]!;
+  const side: Side = q.side === "supplier" && asSupplier ? "supplier" : asCustomer ? "customer" : "supplier";
+
+  let list: Page<AccountBill> | Page<StatementRow>;
+  let payments: AccountPayment[] = [];
+  let totals: { debit: number; credit: number; closing: number } | null = null;
+  if (tab === "statement") {
+    const s = (side === "customer" ? asCustomer : asSupplier)!;
+    const rows = q.order === "newest" ? [...s.statement].reverse() : s.statement;
+    list = q.all ? { rows, page: 1, pageSize: rows.length, total: rows.length } : slicePage(rows, q.paging);
+    const shown = new Set(list.rows.map((r) => r.paymentId).filter(Boolean));
+    payments = s.payments.filter((p) => shown.has(p.id));
+    totals = {
+      debit: s.statement.reduce((a, r) => a + r.debit, 0),
+      credit: s.statement.reduce((a, r) => a + r.credit, 0),
+      closing: s.statement.at(-1)?.balance ?? 0,
+    };
+  } else {
+    list = slicePage((tab === "sales" ? asCustomer : asSupplier)!.bills, q.paging);
+  }
+
+  return {
+    contact,
+    today,
+    asCustomer: asCustomer && summaryOf(asCustomer, q.order),
+    asSupplier: asSupplier && summaryOf(asSupplier, q.order),
+    tab,
+    side,
+    order: q.order,
+    list,
+    payments,
+    totals,
+  };
+}

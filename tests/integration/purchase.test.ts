@@ -1,5 +1,6 @@
 // Runs against a real Postgres. Opt-in:
 //   INTEGRATION=1 DATABASE_URL=postgresql://krish@localhost:5432/munshiji_test npx vitest run tests/integration
+import { parsePaging } from "../../src/core/paging.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -128,9 +129,10 @@ describe.skipIf(!run)("purchase bills (Postgres)", () => {
     const doc = await getPurchase(businessId, inv.id);
     expect(doc.lines).toHaveLength(1);
     expect(doc.taxSummary[0]).toMatchObject({ taxable: 8_500_000, igst: 425_000 });
-    const list = await listPurchases(businessId, "sv-1");
-    expect(list.map((r) => r.id)).toEqual([inv.id]);
-    expect((await listPurchases(businessId, "surat")).length).toBe(1);
+    const q = (search: string) => ({ search, order: "newest" as const, paging: parsePaging({}) });
+    const list = await listPurchases(businessId, q("sv-1"));
+    expect(list.rows.map((r) => r.id)).toEqual([inv.id]);
+    expect((await listPurchases(businessId, q("surat"))).total).toBe(1);
   });
 
   it("rejects a customer as the party", async () => {
