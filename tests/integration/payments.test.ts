@@ -159,7 +159,7 @@ describe.skipIf(!run)("payments (Postgres)", () => {
     }
     const text = acc.statement.map((r) => r.particulars);
     expect(text).toContain("Receipt R-1 (cash)");
-    expect(text).toContain("Kasar on receipt R-2");
+    expect(text.indexOf("Kasar on receipt R-2")).toBe(text.indexOf("Receipt R-2 (cash)") + 1);
     expect(text.some((t) => t.startsWith("Cancelled sale bill"))).toBe(true);
     expect(text).toContain("Cancelled receipt R-4");
   });

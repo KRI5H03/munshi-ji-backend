@@ -168,7 +168,13 @@ async function statementOf(businessId: string, contactId: string, side: Side): P
     .leftJoin(payments, eq(payments.id, ledgerEntries.paymentId))
     .leftJoin(invoices, eq(invoices.id, ledgerEntries.invoiceId))
     .where(and(eq(ledgerEntries.businessId, businessId), eq(ledgerEntries.contactId, contactId)))
-    .orderBy(asc(ledgerEntries.date), asc(ledgerEntries.createdAt), asc(ledgerEntries.id));
+    // Same moment (a receipt and its kasar): the money line first, then kasar.
+    .orderBy(
+      asc(ledgerEntries.date),
+      asc(ledgerEntries.createdAt),
+      sql`${ledgerEntries.entryType} = 'kasar'`,
+      asc(ledgerEntries.id),
+    );
   let balance = 0;
   return rows
     .filter((r) => r.side === side)
