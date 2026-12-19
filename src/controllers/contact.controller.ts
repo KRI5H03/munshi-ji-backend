@@ -1,3 +1,4 @@
+import { duesFor, getAccount } from "../services/account.service.js";
 import type { Request, Response } from "express";
 import {
   createContact,
@@ -30,8 +31,24 @@ export async function listContactsController(
   // 3. call the service
   const rows = await listContacts(req.businessId, search);
 
-  // 4. send the answer
+  // 4. ?withDues=1 (Customers list): add what each party owes, calculated now
+  if (req.query.withDues === "1") {
+    const dues = await duesFor(req.businessId, rows.map((r) => r.id));
+    res.status(200).json({ contacts: rows.map((r) => ({ ...r, dues: dues.get(r.id) })) });
+    return;
+  }
+
+  // 5. send the answer
   res.status(200).json({ contacts: rows });
+}
+
+// GET /contacts/:id/account?order=newest|oldest — the party page.
+export async function getAccountController(req: Request, res: Response): Promise<void> {
+  if (!req.businessId) throw new Error("getAccountController: requireTenant must run first.");
+  const id = typeof req.params.id === "string" ? req.params.id : undefined;
+  if (!id) throw new Error("getAccountController: route needs :id.");
+  const order = req.query.order === "oldest" ? "oldest" : "newest";
+  res.status(200).json(await getAccount(req.businessId, id, order));
 }
 
 export async function getContactController(
