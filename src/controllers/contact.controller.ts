@@ -2,9 +2,9 @@ import { duesFor, getAccountPage } from "../services/account.service.js";
 import type { Request, Response } from "express";
 import { parseOrder, parsePaging, parseSearch } from "../core/paging.js";
 import { AppError } from "../utils/AppError.js";
+import { contactUsage, deleteContactIfUnused } from "../services/contact-usage.service.js";
 import {
   createContact,
-  deleteContact,
   getContact,
   listContacts,
   updateContact,
@@ -80,8 +80,9 @@ export async function getContactController(
     throw new Error("getContactController: route needs :id.");
   }
 
-  const row = await getContact(req.businessId, contactId);
-  res.status(200).json({ contact: row });
+  const [row, usage] = await Promise.all([getContact(req.businessId, contactId), contactUsage(req.businessId, contactId)]);
+  // usage: active bills / payments and dues, so Edit can hide Delete for a party in use.
+  res.status(200).json({ contact: row, usage });
 }
 
 export async function updateContactController(
@@ -112,6 +113,6 @@ export async function deleteContactController(
   if (!contactId) {
     throw new Error("deleteContactController: route needs :id.");
   }
-  await deleteContact(req.businessId, contactId);
+  await deleteContactIfUnused(req.businessId, contactId);
   res.status(204).end();
 }
