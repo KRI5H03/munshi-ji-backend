@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { UUID_PATTERN } from "../utils/jwt.js";
-import { dateRules } from "../core/fy.js";
+import { dateField } from "./date.js";
 
-const date = z.string().regex(dateRules, "Date must be YYYY-MM-DD");
+const date = dateField;
 const mode = z.enum(["cash", "upi", "bank", "cheque"], { message: "Choose cash, UPI, bank or cheque" });
 const note = z.string().trim().max(200).optional();
 const MAX_PAISE = 1_000_000_000_000; // ₹1,000 crore

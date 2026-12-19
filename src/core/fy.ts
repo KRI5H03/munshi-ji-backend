@@ -1,5 +1,14 @@
 export const dateRules = /^\d{4}-\d{2}-\d{2}$/;
 
+/** A real calendar date in YYYY-MM-DD: 2026-02-30 and 2026-13-01 are not; 2028-02-29 is (leap year). */
+export function isRealDate(date: string): boolean {
+  if (!dateRules.test(date)) return false;
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  if (y < 1900 || m < 1 || m > 12 || d < 1) return false;
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate(); // day 0 of next month = last day of this one
+  return d <= daysInMonth;
+}
+
 export function getFinancialYear(date: string): string {
   if (!dateRules.test(date))
     throw new Error(

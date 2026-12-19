@@ -7,6 +7,7 @@ import {
   salesOnDay,
 } from "../services/sale.service.js";
 import { parseListQuery } from "../core/paging.js";
+import { isRealDate } from "../core/fy.js";
 import { AppError } from "../utils/AppError.js";
 
 export async function createSaleController(
@@ -51,8 +52,8 @@ export async function listSalesController(
 export async function salesOnDayController(req: Request, res: Response): Promise<void> {
   if (!req.businessId) throw new Error("salesOnDayController: requireTenant must run first.");
   const date = typeof req.query.date === "string" ? req.query.date : "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new AppError(400, "INVALID_DATE", "date must be YYYY-MM-DD.");
+  if (!isRealDate(date)) {
+    throw new AppError(400, "INVALID_DATE", "date must be a real day, YYYY-MM-DD.");
   }
   res.status(200).json(await salesOnDay(req.businessId, date));
 }

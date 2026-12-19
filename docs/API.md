@@ -28,7 +28,9 @@ one after the other (stacked).
 `500` = 5% · `1800` = 18%
 
 ### Dates
-`"YYYY-MM-DD"` strings, e.g. `"2026-11-16"`. Timestamps (`createdAt`,
+`"YYYY-MM-DD"` strings, e.g. `"2026-11-16"`. Every date field (sales,
+purchases, payments) must be a real day: `2026-02-30` or `2026-13-01` →
+`400 VALIDATION_FAILED` "Not a real date. Check the day and month." Timestamps (`createdAt`,
 `updatedAt`, `deletedAt`) are ISO strings in UTC.
 
 ### Lists are paged
@@ -260,7 +262,9 @@ Sorted A–Z by name, paged, deleted contacts hidden.
 Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_PAGING`.
 
 ### `GET /api/contacts/:id` — Firm
-→ `200 { "contact": Contact }`
+→ `200 { "contact": Contact, "usage": { "saleBills": 12, "purchaseBills": 0,
+"payments": 3, "owesYou": 5292000, "youOwe": 0, "inUse": true } }`
+(active bills and payments only; `inUse` = Delete is refused)
 
 Errors: `400 INVALID_ID`, `404 CONTACT_NOT_FOUND` (also for another firm's
 or a deleted contact).
@@ -275,11 +279,14 @@ Errors: as GET, plus `400 VALIDATION_FAILED`, `400 STATE_MISMATCH`,
 `400 INVALID_STATE`, `409 ALREADY_EXISTS`.
 
 ### `DELETE /api/contacts/:id` — Firm
-Soft delete — old bills keep their copy of the details.
+Soft delete — old bills keep their copy of the details. Refused while the
+party has any active sale bill, purchase bill or payment (cancelled ones do
+not count).
 
 → `204` (no body)
 
-Errors: `400 INVALID_ID`, `404 CONTACT_NOT_FOUND`.
+Errors: `400 INVALID_ID`, `404 CONTACT_NOT_FOUND`, `409 CONTACT_IN_USE`
+("VISHAL has 12 bills and owes ₹52,920 — can't delete.").
 
 ---
 
@@ -445,7 +452,7 @@ Different state → `igst` only.
 
 ### `GET /api/sales/day?date=YYYY-MM-DD` — Firm
 Bills today / Sales today: active sale bills on that date, over every bill.
-→ `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE`.
+→ `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE` (not YYYY-MM-DD, or not a real day like 2026-02-30).
 
 ### `GET /api/sales/:id` — Firm
 Everything needed to show or print one bill.

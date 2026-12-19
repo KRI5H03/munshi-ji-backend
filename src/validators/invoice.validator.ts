@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { UUID_PATTERN } from "../utils/jwt.js";
-import { dateRules } from "../core/fy.js";
+import { dateField } from "./date.js";
 import { HSN_PATTERN } from "../core/tax.js";
 import { isPurchaseGstRate } from "../core/purchase.js";
 
@@ -14,7 +14,7 @@ const saleLine = z.object({
 });
 
 export const createSaleSchema = z.object({
-  date: z.string().regex(dateRules, "Date must be YYYY-MM-DD"),
+  date: dateField,
   billedToContactId: uuid("billed-to contact id"),
   shippedToContactId: uuid("shipped-to contact id").optional(),
   lines: z.array(saleLine).min(1, "Add at least one item").max(50),
@@ -78,7 +78,7 @@ const purchaseLine = z.discriminatedUnion("kind", [
 export type PurchaseLineInput = z.infer<typeof purchaseLine>;
 
 export const createPurchaseSchema = z.object({
-  date: z.string().regex(dateRules, "Date must be YYYY-MM-DD"),
+  date: dateField,
   supplierContactId: uuid("supplier contact id"),
   supplierInvoiceNo: z
     .string()
