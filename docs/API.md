@@ -452,7 +452,7 @@ Different state → `igst` only.
 
 ### `GET /api/sales/day?date=YYYY-MM-DD` — Firm
 Bills today / Sales today: active sale bills on that date, over every bill.
-→ `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE`.
+→ `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE` (not YYYY-MM-DD, or not a real day like 2026-02-30).
 
 ### `GET /api/sales/:id` — Firm
 Everything needed to show or print one bill.
