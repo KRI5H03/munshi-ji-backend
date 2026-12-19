@@ -1,6 +1,6 @@
-import { duesFor, getAccount } from "../services/account.service.js";
+import { duesFor, getAccountPage } from "../services/account.service.js";
 import type { Request, Response } from "express";
-import { parsePaging, parseSearch } from "../core/paging.js";
+import { parseOrder, parsePaging, parseSearch } from "../core/paging.js";
 import { AppError } from "../utils/AppError.js";
 import {
   createContact,
@@ -41,13 +41,29 @@ export async function listContactsController(
   res.status(200).json({ contacts: p.rows, ...meta });
 }
 
-// GET /contacts/:id/account?order=newest|oldest — the party page.
+// GET /contacts/:id/account?tab=sales|purchases|statement&side=customer|supplier&sort=newest|oldest&page=&pageSize=&all=1
+// The party page: summary cards plus one page of the chosen tab. all=1 (Print) sends the whole statement.
 export async function getAccountController(req: Request, res: Response): Promise<void> {
   if (!req.businessId) throw new Error("getAccountController: requireTenant must run first.");
   const id = typeof req.params.id === "string" ? req.params.id : undefined;
   if (!id) throw new Error("getAccountController: route needs :id.");
-  const order = req.query.order === "oldest" ? "oldest" : "newest";
-  res.status(200).json(await getAccount(req.businessId, id, order));
+  const tab = req.query.tab;
+  if (tab !== undefined && tab !== "sales" && tab !== "purchases" && tab !== "statement") {
+    throw new AppError(400, "INVALID_TAB", "tab must be sales, purchases or statement.");
+  }
+  const side = req.query.side;
+  if (side !== undefined && side !== "customer" && side !== "supplier") {
+    throw new AppError(400, "INVALID_SIDE", "side must be customer or supplier.");
+  }
+  res.status(200).json(
+    await getAccountPage(req.businessId, id, {
+      tab,
+      side,
+      order: parseOrder(req.query.sort ?? req.query.order),
+      paging: parsePaging(req.query),
+      all: req.query.all === "1",
+    }),
+  );
 }
 
 export async function getContactController(
