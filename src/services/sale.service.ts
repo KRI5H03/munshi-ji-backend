@@ -21,6 +21,7 @@ import {
   stockMovements,
 } from "../db/schema/index.js";
 import { nextSerial, type Tx } from "./counter.service.js";
+import { lockItemsInOrder } from "./stock-lock.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
@@ -81,6 +82,8 @@ export async function loadItemsForSale(
         isNull(items.deletedAt),
       ),
     )
+    // Id order, like every other stock lock (see stock-lock.ts): no deadlocks.
+    .orderBy(asc(items.id))
     .for("update");
   if (!(rows.length === uniqueIds.length)) {
     throw new AppError(
@@ -495,6 +498,8 @@ export async function cancelSale(
           eq(invoiceLines.businessId, businessId),
         ),
       );
+    // Lock every item first, in id order, then put the stock back.
+    await lockItemsInOrder(tx, businessId, lines.map((l) => l.itemId));
     for (const line of lines) {
       await tx.insert(stockMovements).values({
         businessId,

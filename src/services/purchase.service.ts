@@ -29,6 +29,7 @@ import {
 import { getFinancialYear } from "../core/fy.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
+import { lockItemsInOrder } from "./stock-lock.js";
 import {
   activePurchasePayment,
   assertNotFuture,
@@ -569,20 +570,7 @@ export async function cancelPurchase(
     const needed = qtyByItem(lines);
     if (needed.size > 0) {
       // Lock the items (deleted ones too: their stock still counts).
-      const rows = await tx
-        .select({
-          id: items.id,
-          stockQty: items.stockQty,
-          designNo: items.designNo,
-        })
-        .from(items)
-        .where(
-          and(
-            eq(items.businessId, businessId),
-            inArray(items.id, [...needed.keys()]),
-          ),
-        )
-        .for("update");
+      const rows = await lockItemsInOrder(tx, businessId, [...needed.keys()]);
       assertCanRemove(needed, new Map(rows.map((r) => [r.id, r])));
     }
 
