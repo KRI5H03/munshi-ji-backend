@@ -7,6 +7,7 @@ import {
   invoiceTaxSummary,
   items,
   ledgerEntries,
+  payments,
   purchaseLines,
   stockMovements,
 } from "../db/schema/index.js";
@@ -400,6 +401,8 @@ export type PurchaseDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof purchaseLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
+  /** The active payment if paid, else the latest cancelled one, else null. */
+  payment: typeof payments.$inferSelect | null;
 };
 
 export async function getPurchase(
@@ -443,7 +446,13 @@ export async function getPurchase(
       ),
     )
     .orderBy(asc(invoiceTaxSummary.hsnCode));
-  return { invoice, lines, taxSummary };
+  const [payment] = await db
+    .select()
+    .from(payments)
+    .where(and(eq(payments.invoiceId, invoiceId), eq(payments.businessId, businessId)))
+    .orderBy(sql`${payments.status} = 'active' desc`, desc(payments.createdAt))
+    .limit(1);
+  return { invoice, lines, taxSummary, payment: payment ?? null };
 }
 
 // search = supplier name or supplier bill no. Newest first, max 100.

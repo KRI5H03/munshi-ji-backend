@@ -6,7 +6,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "../../src/db/connection.js";
 import { businesses, contacts, items, ledgerEntries, payments, users } from "../../src/db/schema/index.js";
 import { cancelSale, createSale } from "../../src/services/sale.service.js";
-import { cancelPurchase, createPurchase } from "../../src/services/purchase.service.js";
+import { cancelPurchase, createPurchase, getPurchase } from "../../src/services/purchase.service.js";
 import { cancelPayment, markPurchasePaid, receivePayment } from "../../src/services/payment.service.js";
 import { duesFor, getAccount } from "../../src/services/account.service.js";
 import { createPurchaseSchema, createSaleSchema } from "../../src/validators/invoice.validator.js";
@@ -199,6 +199,8 @@ describe.skipIf(!run)("payments (Postgres)", () => {
     expect(bill).toMatchObject({ state: "paid", paid: p.grandTotal, due: 0 });
     expect(acc.payments[0]).toMatchObject({ date: "2026-11-05", amount: p.grandTotal, mode: "upi", invoiceId: p.id, billNo: "PAY-1" });
     expect(acc.owed).toBe(0);
+    const doc = await getPurchase(businessId, p.id);
+    expect(doc.payment).toMatchObject({ status: "active", amount: p.grandTotal, mode: "upi" });
   });
 
   it("supplier: Not paid, then Mark as paid (once only, even in parallel)", async () => {

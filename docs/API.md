@@ -660,6 +660,9 @@ In one transaction (purchase row locked, same lock as cancel): payment row
 Errors: `400 FUTURE_DATE`, `404 INVOICE_NOT_FOUND`, `409 BILL_CANCELLED`,
 `409 NOTHING_TO_PAY` (₹0 bill), `409 ALREADY_PAID`.
 
+`GET /api/purchases/:id` also returns `payment`: the active payment if the
+bill is paid, else its latest cancelled payment, else `null`.
+
 `POST /api/purchases` also takes `paid: { mode }` ("Paid" on the form): the
 bill is paid in full, dated the bill date, in the same transaction. Left out
 = not paid.
