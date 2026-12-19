@@ -5,6 +5,10 @@ import { AppError } from "../utils/AppError.js";
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
 
+export type Order = "newest" | "oldest";
+
+export type ListQuery = { search: string | undefined; order: Order; paging: Paging };
+
 export type Paging = { page: number; pageSize: number; offset: number };
 
 export type Page<T> = { rows: T[]; page: number; pageSize: number; total: number };
@@ -49,4 +53,13 @@ export function parseSearch(raw: unknown): string | undefined {
 /** For ILIKE: % and _ typed by the user match themselves, not "anything". */
 export function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+/** ?q= (or the older ?search=), ?sort=newest|oldest, ?page=, ?pageSize= in one go. */
+export function parseListQuery(query: Record<string, unknown>): ListQuery {
+  return {
+    search: parseSearch(query.q ?? query.search),
+    order: parseOrder(query.sort),
+    paging: parsePaging(query),
+  };
 }
