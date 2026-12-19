@@ -86,7 +86,7 @@ describe.skipIf(!run)("payments (Postgres)", () => {
     b = await sale("2026-11-08", 3);
     expect([a.grandTotal, b.grandTotal, c.grandTotal]).toEqual([210_000, 315_000, 105_000]);
     const r = await receive(300_000); // ₹3,000 = a (₹2,100) + ₹900 of b
-    expect(r).toMatchObject({ receiptNo: "R-1", serial: 1, fy: "2026-27", direction: "received", amount: 300_000, kasar: 0 });
+    expect(r).toMatchObject({ receiptNo: "R-1/2026-27", serial: 1, fy: "2026-27", direction: "received", amount: 300_000, kasar: 0 });
     const acc = (await account()).asCustomer!;
     expect(acc.bills.map((x) => [x.id, x.state, x.paid, x.due])).toEqual([
       [a.id, "paid", 210_000, 0],
@@ -94,13 +94,13 @@ describe.skipIf(!run)("payments (Postgres)", () => {
       [c.id, "unpaid", 0, 105_000],
     ]);
     expect(acc).toMatchObject({ owed: 330_000, surplus: 0, oldestUnpaidDate: "2026-11-08" });
-    expect(acc.lastPayment).toEqual({ date: "2026-11-20", amount: 300_000, receiptNo: "R-1" });
+    expect(acc.lastPayment).toEqual({ date: "2026-11-20", amount: 300_000, receiptNo: "R-1/2026-27" });
   });
 
   it("kasar clears like money and gets its own ledger line", async () => {
     // b has ₹2,250 left: ₹2,200 + ₹50 kasar.
     const r = await receive(220_000, 5_000);
-    expect(r.receiptNo).toBe("R-2");
+    expect(r.receiptNo).toBe("R-2/2026-27");
     const acc = (await account()).asCustomer!;
     expect(acc.bills.find((x) => x.id === b.id)?.state).toBe("paid");
     expect(acc.owed).toBe(105_000);
@@ -158,10 +158,10 @@ describe.skipIf(!run)("payments (Postgres)", () => {
       expect(row.balance).toBe(bal);
     }
     const text = acc.statement.map((r) => r.particulars);
-    expect(text).toContain("Receipt R-1 (cash)");
-    expect(text.indexOf("Kasar on receipt R-2")).toBe(text.indexOf("Receipt R-2 (cash)") + 1);
+    expect(text).toContain("Receipt R-1/2026-27 (cash)");
+    expect(text.indexOf("Kasar on receipt R-2/2026-27")).toBe(text.indexOf("Receipt R-2/2026-27 (cash)") + 1);
     expect(text.some((t) => t.startsWith("Cancelled sale bill"))).toBe(true);
-    expect(text).toContain("Cancelled receipt R-4");
+    expect(text).toContain("Cancelled receipt R-4/2026-27");
   });
 
   it("bills sort newest first or oldest first", async () => {

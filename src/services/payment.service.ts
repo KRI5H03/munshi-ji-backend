@@ -48,7 +48,8 @@ export async function nextReceiptSerial(tx: Tx, businessId: string, fy: string):
   return row.lastSerial;
 }
 
-export const receiptNo = (serial: number) => `R-${serial}`;
+/** "R-1/2026-27": like bill numbers, the year is part of the number. */
+export const receiptNo = (serial: number, fy: string) => `R-${serial}/${fy}`;
 
 export async function receivePayment(
   businessId: string,
@@ -69,7 +70,7 @@ export async function receivePayment(
     }
     const fy = getFinancialYear(input.date);
     const serial = await nextReceiptSerial(tx, businessId, fy);
-    const no = receiptNo(serial);
+    const no = receiptNo(serial, fy);
     const [payment] = await tx
       .insert(payments)
       .values({

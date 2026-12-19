@@ -700,7 +700,7 @@ Rules (agreed):
   cancelled; the ledger gets an opposite entry. Cancelled bills drop out
   of dues.
 - No future dates. A receipt before the first bill is allowed (surplus).
-- Receipt numbers `R-1`, `R-2`, … per firm per financial year, gap-free.
+- Receipt numbers `R-1/2026-27`, `R-2/2026-27`, … per firm per financial year, gap-free (the year is part of the number, like bills).
 
 Ledger: each payment writes ledger rows linked by `paymentId`:
 receipt → customer **credit** (`payment_received`), kasar → separate
@@ -718,7 +718,7 @@ unchanged.
 | `mode` | string | `cash` \| `upi` \| `bank` \| `cheque` |
 | `note` | string | optional, max 200 |
 
-→ `201 { "payment": Payment }` with `receiptNo: "R-7"`.
+→ `201 { "payment": Payment }` with `receiptNo: "R-7/2026-27"`.
 
 Errors: `400 VALIDATION_FAILED`, `400 FUTURE_DATE`, `400 NOT_A_CUSTOMER`,
 `404 CONTACT_NOT_FOUND`.
@@ -738,11 +738,11 @@ The party page. `asCustomer` is set for `customer`/`both`, `asSupplier` for
   "asCustomer": {
     "owed": 330000, "surplus": 0,
     "oldestUnpaidDate": "2026-11-08", "overdue": false,
-    "lastPayment": { "date": "2026-11-20", "amount": 300000, "receiptNo": "R-1" },
+    "lastPayment": { "date": "2026-11-20", "amount": 300000, "receiptNo": "R-1/2026-27" },
     "bills": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
                 "total": 210000, "paid": 210000, "due": 0,
                 "state": "paid", "paymentId": null }],
-    "payments": [{ "id": "…", "receiptNo": "R-1", "amount": 300000, "kasar": 0,
+    "payments": [{ "id": "…", "receiptNo": "R-1/2026-27", "amount": 300000, "kasar": 0,
                    "mode": "cash", "status": "active", … }],
     "statement": [{ "date": "2026-11-01", "particulars": "Sale bill 1/2026-27",
                     "debit": 210000, "credit": 0, "balance": 210000,

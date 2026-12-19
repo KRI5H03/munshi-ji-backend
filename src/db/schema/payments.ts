@@ -31,7 +31,7 @@ export const payments = pgTable(
       .notNull()
       .references(() => contacts.id),
     direction: paymentDirection("direction").notNull(),
-    // Receipts only: R-<serial>, gap-free per firm per financial year.
+    // Receipts only: R-<serial>/<fy> (R-1/2026-27), gap-free per firm per financial year.
     fy: char("fy", { length: 7 }).notNull(),
     serial: integer("serial"),
     receiptNo: text("receipt_no"),
