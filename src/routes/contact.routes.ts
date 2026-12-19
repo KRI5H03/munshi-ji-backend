@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createContactController,
   deleteContactController,
+  getAccountController,
   getContactController,
   listContactsController,
   updateContactController,
@@ -24,6 +25,7 @@ router.post(
 );
 router.get("/", requireAuth, requireTenant, listContactsController);
 router.get("/:id", requireAuth, requireTenant, getContactController);
+router.get("/:id/account", requireAuth, requireTenant, getAccountController);
 router.patch(
   "/:id",
   requireAuth,

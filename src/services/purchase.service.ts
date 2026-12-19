@@ -7,6 +7,7 @@ import {
   invoiceTaxSummary,
   items,
   ledgerEntries,
+  payments,
   purchaseLines,
   stockMovements,
 } from "../db/schema/index.js";
@@ -28,6 +29,11 @@ import {
 import { getFinancialYear } from "../core/fy.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
+import {
+  activePurchasePayment,
+  assertNotFuture,
+  insertPurchasePayment,
+} from "./payment.service.js";
 
 type ContactRow = typeof contacts.$inferSelect;
 type BusinessRow = typeof businesses.$inferSelect;
@@ -306,6 +312,7 @@ export async function createPurchase(
     input.date,
     hasGstin(supplier),
   );
+  if (input.paid) assertNotFuture(input.date);
   try {
     return await db.transaction(async (tx) => {
       await assertNotDuplicate(tx, businessId, supplier, input.supplierInvoiceNo);
@@ -372,6 +379,13 @@ export async function createPurchase(
         grandTotal: totals.grandTotal,
         shippingCost: input.shippingCost,
       });
+      // Paid on the form: one payment for the full bill, dated the bill date.
+      if (input.paid && invoice.grandTotal > 0) {
+        await insertPurchasePayment(tx, businessId, userId, invoice, {
+          date: input.date,
+          mode: input.paid.mode,
+        });
+      }
       return invoice;
     });
   } catch (err) {
@@ -387,6 +401,8 @@ export type PurchaseDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof purchaseLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
+  /** The active payment if paid, else the latest cancelled one, else null. */
+  payment: typeof payments.$inferSelect | null;
 };
 
 export async function getPurchase(
@@ -430,7 +446,13 @@ export async function getPurchase(
       ),
     )
     .orderBy(asc(invoiceTaxSummary.hsnCode));
-  return { invoice, lines, taxSummary };
+  const [payment] = await db
+    .select()
+    .from(payments)
+    .where(and(eq(payments.invoiceId, invoiceId), eq(payments.businessId, businessId)))
+    .orderBy(sql`${payments.status} = 'active' desc`, desc(payments.createdAt))
+    .limit(1);
+  return { invoice, lines, taxSummary, payment: payment ?? null };
 }
 
 // search = supplier name or supplier bill no. Newest first, max 100.
@@ -521,6 +543,14 @@ export async function cancelPurchase(
         409,
         "ALREADY_CANCELLED",
         `Bill ${invoice.supplierInvoiceNo} is already cancelled.`,
+      );
+    }
+    // A paid bill cannot be cancelled: the owner cancels its payment first.
+    if (await activePurchasePayment(tx, businessId, invoiceId)) {
+      throw new AppError(
+        409,
+        "PURCHASE_PAID",
+        `Bill ${invoice.supplierInvoiceNo} is paid. Cancel its payment first.`,
       );
     }
     // Only item lines moved stock; raw-material lines have nothing to undo.

@@ -98,6 +98,10 @@ export const createPurchaseSchema = z.object({
   transport: z.string().trim().max(100).optional(),
   vehicleNo: z.string().trim().toUpperCase().max(20).optional(),
   station: z.string().trim().max(100).optional(),
+  // "Paid" on the form: the bill is paid in full on the bill date. Left out = not paid.
+  paid: z
+    .object({ mode: z.enum(["cash", "upi", "bank", "cheque"], { message: "Choose cash, UPI, bank or cheque" }) })
+    .optional(),
 });
 
 export type CreatePurchaseInput = z.infer<typeof createPurchaseSchema>;

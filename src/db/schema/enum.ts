@@ -36,6 +36,7 @@ export const ledgerEntryType = pgEnum("ledger_entry_type", [
   "payment_received",
   "payment_paid",
   "cancel",
+  "kasar",
 ]);
 
 export const paymentMode = pgEnum("payment_mode", [
@@ -43,6 +44,12 @@ export const paymentMode = pgEnum("payment_mode", [
   "bank",
   "upi",
   "cheque",
+]);
+
+// received = money in from a customer (receipt), paid = money out to a supplier.
+export const paymentDirection = pgEnum("payment_direction", [
+  "received",
+  "paid",
 ]);
 
 export const auditAction = pgEnum("audit_action", [

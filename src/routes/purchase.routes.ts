@@ -12,6 +12,8 @@ import {
   getPurchaseController,
   listPurchasesController,
 } from "../controllers/purchase.controller.js";
+import { markPurchasePaidController } from "../controllers/payment.controller.js";
+import { markPaidSchema } from "../validators/payment.validator.js";
 
 const router = Router();
 
@@ -30,6 +32,15 @@ router.post(
   requireTenant,
   validateBody(cancelPurchaseSchema),
   cancelPurchaseController,
+);
+
+// "Mark as paid": the full bill, staff or owner.
+router.post(
+  "/:id/pay",
+  requireAuth,
+  requireTenant,
+  validateBody(markPaidSchema),
+  markPurchasePaidController,
 );
 
 export default router;
