@@ -58,6 +58,7 @@ The token comes from login/register and lasts **7 days**. It identifies the
 | 409 | `INSUFFICIENT_STOCK` | not enough stock for a bill or a stock removal | show `message` |
 | 409 | `ALREADY_CANCELLED` | bill was cancelled before | show `message` |
 | 409 | `DUPLICATE_SUPPLIER_BILL` | same supplier bill number entered twice | show `message` |
+| 409 | `PURCHASE_PAID` / `ALREADY_PAID` | purchase has an active payment | show `message` |
 | 500 | `INTERNAL` | bug | show "Something went wrong" |
 
 Example `VALIDATION_FAILED`:
@@ -638,7 +639,30 @@ records who and why. If any item now has less stock than this bill added
 Errors: `400 VALIDATION_FAILED`, `400 INVALID_ID`, `403 FORBIDDEN` (staff),
 `404 INVOICE_NOT_FOUND`, `409 ALREADY_CANCELLED`,
 `409 INSUFFICIENT_STOCK` ("Cannot cancel: only 40 of BC-101 left, but this
-bill added 100.").
+bill added 100."), `409 PURCHASE_PAID` (bill has an active payment: the
+owner cancels the payment first).
+
+### `POST /api/purchases/:id/pay` — Firm (staff or owner)
+"Mark as paid". Pays the **whole** bill; one active payment per bill.
+
+| Field | Type | Rule |
+|---|---|---|
+| `date` | string | `YYYY-MM-DD`, not in the future (India time) |
+| `mode` | string | `cash` \| `upi` \| `bank` \| `cheque` |
+| `note` | string | optional, max 200 |
+
+In one transaction (purchase row locked, same lock as cancel): payment row
+(`direction: "paid"`, `amount` = bill total), supplier ledger **debit**
+(`payment_paid`), audit.
+
+→ `201 { "payment": Payment }`
+
+Errors: `400 FUTURE_DATE`, `404 INVOICE_NOT_FOUND`, `409 BILL_CANCELLED`,
+`409 NOTHING_TO_PAY` (₹0 bill), `409 ALREADY_PAID`.
+
+`POST /api/purchases` also takes `paid: { mode }` ("Paid" on the form): the
+bill is paid in full, dated the bill date, in the same transaction. Left out
+= not paid.
 
 ### To confirm with the business
 1. **Supplier with no GSTIN = 0%.** We force every line to 0% because an
@@ -655,7 +679,86 @@ bill added 100.").
 
 ---
 
-## 9. Not built yet (do not call)
+## 9. Payments and the party page
 
-Payments and ledger screen · GST summary · credit / debit notes ·
-staff users.
+Rules (agreed):
+- **Customers.** A receipt (amount + optional kasar = written-off money)
+  goes into one pot that clears the **oldest** active sale bill first
+  (FIFO). Part-paid bills keep the rest unpaid; extra money is **surplus**
+  (advance) and is used by the next bill.
+- **Which bills a receipt clears is never stored.** Owed, oldest unpaid
+  date, last payment and bill status are calculated on every request
+  (`src/core/payments.ts`), so cancelling a bill or a receipt re-flows
+  everything by itself.
+- **Suppliers.** Each purchase is paid in full by one payment (see
+  `POST /purchases/:id/pay`).
+- **Cancel payment:** owner only, reason required, stays visible as
+  cancelled; the ledger gets an opposite entry. Cancelled bills drop out
+  of dues.
+- No future dates. A receipt before the first bill is allowed (surplus).
+- Receipt numbers `R-1`, `R-2`, … per firm per financial year, gap-free.
+
+Ledger: each payment writes ledger rows linked by `paymentId`:
+receipt → customer **credit** (`payment_received`), kasar → separate
+**credit** (`kasar`), purchase payment → supplier **debit**
+(`payment_paid`), cancel → one opposite row (`cancel`). Old bill rows are
+unchanged.
+
+### `POST /api/payments/receive` — Firm (staff or owner)
+| Field | Type | Rule |
+|---|---|---|
+| `contactId` | uuid | `customer` or `both` |
+| `date` | string | `YYYY-MM-DD`, not in the future |
+| `amount` | int | paise, > 0 |
+| `kasar` | int | paise, >= 0, default 0 |
+| `mode` | string | `cash` \| `upi` \| `bank` \| `cheque` |
+| `note` | string | optional, max 200 |
+
+→ `201 { "payment": Payment }` with `receiptNo: "R-7"`.
+
+Errors: `400 VALIDATION_FAILED`, `400 FUTURE_DATE`, `400 NOT_A_CUSTOMER`,
+`404 CONTACT_NOT_FOUND`.
+
+### `POST /api/payments/:id/cancel` — Owner
+`{ "reason": "1–200 chars" }` → `200 { "payment": Payment }`.
+Errors: `403 FORBIDDEN`, `404 PAYMENT_NOT_FOUND`, `409 ALREADY_CANCELLED`.
+
+### `GET /api/contacts/:id/account?order=newest|oldest` — Firm
+The party page. `asCustomer` is set for `customer`/`both`, `asSupplier` for
+`supplier`/`both` (two separate sections, never combined).
+
+```json
+{
+  "contact": Contact,
+  "today": "2026-12-20",
+  "asCustomer": {
+    "owed": 330000, "surplus": 0,
+    "oldestUnpaidDate": "2026-11-08", "overdue": false,
+    "lastPayment": { "date": "2026-11-20", "amount": 300000, "receiptNo": "R-1" },
+    "bills": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
+                "total": 210000, "paid": 210000, "due": 0,
+                "state": "paid", "paymentId": null }],
+    "payments": [{ "id": "…", "receiptNo": "R-1", "amount": 300000, "kasar": 0,
+                   "mode": "cash", "status": "active", … }],
+    "statement": [{ "date": "2026-11-01", "particulars": "Sale bill 1/2026-27",
+                    "debit": 210000, "credit": 0, "balance": 210000,
+                    "invoiceId": "…", "paymentId": null }]
+  },
+  "asSupplier": null
+}
+```
+- `state`: `paid` | `part_paid` | `unpaid` | `cancelled`.
+- `overdue`: customers only, oldest unpaid bill more than 60 days old.
+- `statement.balance` is running debit − credit: positive = they owe us
+  (Dr); negative = we owe them / advance (Cr). Its last row equals
+  `owed − surplus` (customers) or `−owed` (suppliers).
+
+`GET /api/contacts?withDues=1` adds `dues: { owed, surplus,
+oldestUnpaidDate, overdue, supplierOwed }` to each contact.
+
+---
+
+## 10. Not built yet (do not call)
+
+GST summary · credit / debit notes · staff users · cheque details and
+bounce · WhatsApp · cash/bank split · expenses · business summary.
