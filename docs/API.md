@@ -490,22 +490,60 @@ large "CANCELLED" mark. Ask for the reason in an in-page dialog first.
 
 ## 8. Purchase bills
 
-A bill **from a supplier**. It has no number of ours: `serial` and
-`invoiceNo` are `null`, and the supplier's own bill number is stored in
+A bill **from a supplier**. Entered like a sale bill; its main job is the
+**supplier ledger**. It has no number of ours: `serial` and `invoiceNo`
+are `null`, and the supplier's own bill number is stored in
 `supplierInvoiceNo`. The supplier is saved in the `billedTo*` fields
-(snapshot, same as a sale's customer). Response shape is the same
-`Invoice` type as sales, with `docType: "purchase"`.
+(snapshot, same as a sale's customer). The bill header is the same
+`Invoice` type as sales, with `docType: "purchase"`. Lines live in their
+own table (`purchase_lines`), so their shape differs from sale lines.
+
+### Line kinds
+Each line is **one** of two kinds. Both can be on one bill.
+
+**(a) Item line** — `kind: "item"` (traders). An existing item, as on sale
+bills. Description, HSN and unit come from the item. Stock goes **up**.
+
+| Field | Required | Rule |
+|---|---|---|
+| `kind` | yes | `"item"` |
+| `itemId` | yes | uuid, item must exist and not be deleted |
+| `qtyMilli` | yes | qty × 1000, **whole pieces only**: 12 pcs = `12000`; 1–100,000 pcs |
+| `rate` | yes | paise per piece, 0–₹10,00,000 |
+| `gstRateBp` | no | GST slab (below). Missing → the garment rule (per-piece value after discount) |
+
+**(b) Raw-material line** — `kind: "free"` (manufacturers). No item, **no stock**.
+
+| Field | Required | Rule |
+|---|---|---|
+| `kind` | yes | `"free"` |
+| `description` | yes | 1–200, trimmed |
+| `hsnCode` | yes | 4–8 digits |
+| `qtyMilli` | yes | qty × 1000, up to 3 decimals: 45.5 MTR = `45500`, 0.001 = `1`; max 1,00,000 |
+| `unit` | yes | free text, 1–10, uppercased (`MTR`, `KG`, `PCS`, `DOZ`, `GROSS`, `ROLL`…) |
+| `rate` | yes | paise per unit |
+| `gstRateBp` | yes | GST slab (below) |
+
+**GST slab** (`gstRateBp`, basis points): one of `0`, `500`, `1200`,
+`1800`, `2800`, `4000` (0, 5, 12, 18, 28, 40%). It is copied from the
+supplier's bill; the value sent always wins. **Supplier with no GSTIN →
+every line is forced to `0`**, whatever was sent.
+
+**Line math:** `gross` = round half-up(`qtyMilli` × `rate` ÷ 1000).
+Example: 45.5 MTR × ₹120.50 → `45500 × 12050 ÷ 1000` = `548275` (₹5,482.75).
+Discounts are spread over lines by gross, then GST per line, HSN tax
+table and round-off to the rupee — all the same as sales.
 
 ### `POST /api/purchases` — Firm
-Saves everything in one transaction: bill, lines, GST, stock **up**,
-ledger **credit** (we owe the supplier), audit.
+Saves everything in one transaction: bill, lines, GST, stock **up** (item
+lines only), ledger **credit** (we owe the supplier), audit.
 
 | Field | Required | Rule |
 |---|---|---|
 | `date` | yes | `YYYY-MM-DD` |
 | `supplierContactId` | yes | uuid; contact must be `supplier` or `both` |
 | `supplierInvoiceNo` | yes | 1–50, trimmed and uppercased (`" sv/42 "` → `"SV/42"`) |
-| `lines` | yes | 1–50 lines, same as sales (`itemId`, `qty`, `rate` in paise) |
+| `lines` | yes | 1–50 lines, item and/or raw-material (above) |
 | `discounts` | no | 0–2 milli-percent values, default `[]` |
 | `shippingCost` | no | paise, whole number ≥ 0, default `0` |
 | `transportType` | no | ≤ 50 |
@@ -514,22 +552,36 @@ ledger **credit** (we owe the supplier), audit.
 | `vehicleNo` | no | ≤ 20 (uppercased) |
 | `station` | no | ≤ 100 |
 
-GST: same engine as sales. Supplier's state ≠ firm's state → `igst`;
-same state → `cgst` + `sgst`. `placeOfSupply` = the firm's state code.
+```json
+{
+  "date": "2026-11-18",
+  "supplierContactId": "uuid",
+  "supplierInvoiceNo": "AT-1",
+  "lines": [
+    { "kind": "item", "itemId": "uuid", "qtyMilli": 10000, "rate": 85000 },
+    { "kind": "free", "description": "Cotton fabric", "hsnCode": "5208",
+      "qtyMilli": 45500, "unit": "MTR", "rate": 12050, "gstRateBp": 1200 }
+  ]
+}
+```
+
+Supplier's state ≠ firm's state → `igst`; same state → `cgst` + `sgst`.
+`placeOfSupply` = the firm's state code.
 
 ⚠️ `shippingCost` and `transportType` are **stored only**. Shipping is
-**not** added to taxable value, GST or `grandTotal` (to be confirmed with
-the business). Show it on the bill as a separate line.
+**not** added to taxable value, GST or `grandTotal`. Show it on the bill
+as a separate line.
 
-Example: 100 pcs × ₹850, supplier in Gujarat (24), firm in UP (09):
-taxable `8500000`, `igst 425000` (5%), `grandTotal 8925000` (₹89,250).
+Example (both in UP): 10 pcs × ₹850 (rule → 5%) + 45.5 MTR × ₹120.50 @ 12%:
+taxable `1398275`, `cgst 54147`, `sgst 54147`, `roundOff 31`,
+`grandTotal 1506600` (₹15,066).
 
 → `201 { "invoice": Invoice }`
 
 Errors:
 | Code | When |
 |---|---|
-| `400 VALIDATION_FAILED` | bad body |
+| `400 VALIDATION_FAILED` | bad body (e.g. item qty not whole, GST not a slab, raw-material line without HSN) |
 | `400 NOT_A_SUPPLIER` | contact is a customer |
 | `400 ITEM_NOT_FOUND` | an item is missing or deleted |
 | `400 INVALID_ID` / `404 CONTACT_NOT_FOUND` | bad contact |
@@ -555,8 +607,18 @@ Newest first, max 100.
 Error: `400 SEARCH_TOO_LONG`.
 
 ### `GET /api/purchases/:id` — Firm
-→ `200 { "invoice": Invoice, "lines": InvoiceLine[], "taxSummary": TaxRow[] }`
-(same shapes as sales).
+→ `200 { "invoice": Invoice, "lines": PurchaseLine[], "taxSummary": TaxRow[] }`
+
+```json
+{
+  "id": "uuid", "lineNo": 2, "itemId": null, "description": "Cotton fabric",
+  "hsnCode": "5208", "designNo": null, "unit": "MTR", "qtyMilli": 45500,
+  "rate": 12050, "gross": 548275, "discountAlloc": 0, "taxable": 548275,
+  "gstRateBp": 1200
+}
+```
+`itemId` and `designNo` are `null` on raw-material lines. Show qty as
+`qtyMilli / 1000`.
 
 Errors: `400 INVALID_ID`, `404 INVOICE_NOT_FOUND` (also for a sale's id).
 
@@ -565,10 +627,11 @@ Errors: `400 INVALID_ID`, `404 INVOICE_NOT_FOUND` (also for a sale's id).
 |---|---|---|
 | `reason` | string | required, 1–200 chars |
 
-In one transaction: stock goes back **down** for every line, the
-supplier's ledger gets a matching **debit**, status becomes `cancelled`,
-audit log records who and why. If any item now has less stock than this
-bill added (some was already sold), **nothing** is cancelled.
+In one transaction: stock goes back **down** for every **item** line
+(raw-material lines have no stock, so nothing to undo), the supplier's
+ledger gets a matching **debit**, status becomes `cancelled`, audit log
+records who and why. If any item now has less stock than this bill added
+(some was already sold), **nothing** is cancelled.
 
 → `200 { "invoice": Invoice }`
 
@@ -576,6 +639,19 @@ Errors: `400 VALIDATION_FAILED`, `400 INVALID_ID`, `403 FORBIDDEN` (staff),
 `404 INVOICE_NOT_FOUND`, `409 ALREADY_CANCELLED`,
 `409 INSUFFICIENT_STOCK` ("Cannot cancel: only 40 of BC-101 left, but this
 bill added 100.").
+
+### To confirm with the business
+1. **Supplier with no GSTIN = 0%.** We force every line to 0% because an
+   unregistered supplier cannot charge GST. Is that always right?
+2. **The 1-rupee difference.** We work out GST and round-off ourselves.
+   The supplier may have rounded differently, so our total can differ
+   from their printed total by ₹1 or so. Should the ledger use our total,
+   or should the user be able to type the supplier's total?
+3. **Discounts.** Purchase discounts use the same 2-step stacking and
+   spreading as sales. Do suppliers' discounts work the same way?
+4. **Freight.** `shippingCost` is stored only, not taxed and not in the
+   total or the ledger. Should freight be taxed and/or added to what we
+   owe the supplier?
 
 ---
 

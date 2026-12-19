@@ -382,7 +382,7 @@ export async function getSale(
 export async function getInvoiceDoc(
   businessId: string,
   invoiceId: string,
-  docType: "sale" | "purchase",
+  docType: "sale", // purchases read purchase_lines (purchase.service)
 ): Promise<InvoiceDoc> {
   if (!UUID_PATTERN.test(invoiceId)) {
     throw new AppError(400, "INVALID_ID", "Invalid invoice id.");
