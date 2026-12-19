@@ -1,12 +1,13 @@
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
 import {
   auditLogs,
   businesses,
   contacts,
-  invoiceLines,
   invoices,
+  invoiceTaxSummary,
   items,
   ledgerEntries,
+  purchaseLines,
   stockMovements,
 } from "../db/schema/index.js";
 import type { Tx } from "./counter.service.js";
@@ -16,27 +17,26 @@ import { getContact } from "./contact.service.js";
 import type {
   CancelPurchaseInput,
   CreatePurchaseInput,
+  PurchaseLineInput,
 } from "../validators/invoice.validator.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
+import { computeTotals, type BillTotals } from "../core/bill.js";
 import {
-  buildLines,
-  computeTotals,
-  type BillTotals,
-  type BuiltLines,
-} from "../core/bill.js";
+  buildPurchaseLines,
+  type BuiltPurchaseLines,
+} from "../core/purchase.js";
 import { getFinancialYear } from "../core/fy.js";
 import { db } from "../db/connection.js";
-import {
-  getInvoiceDoc,
-  insertLinesAndSummary,
-  type InvoiceDoc,
-  loadItemsForSale,
-  toTaxLines,
-} from "./sale.service.js";
+import { loadItemsForSale } from "./sale.service.js";
 
 type ContactRow = typeof contacts.$inferSelect;
 type BusinessRow = typeof businesses.$inferSelect;
 type InvoiceInsert = typeof invoices.$inferInsert;
+type ItemRow = typeof items.$inferSelect;
+type PurchaseLineRow = Omit<
+  typeof purchaseLines.$inferInsert,
+  "businessId" | "invoiceId" | "itemId"
+> & { itemId: string | null };
 
 // Party must be able to sell to us.
 export function assertSupplier(contact: ContactRow): void {
@@ -99,7 +99,7 @@ type PurchaseValuesArgs = {
   fy: string;
   business: BusinessRow;
   supplier: ContactRow;
-  built: BuiltLines;
+  built: BuiltPurchaseLines;
   totals: BillTotals;
 };
 
@@ -140,6 +140,67 @@ export function buildPurchaseValues(a: PurchaseValuesArgs): InvoiceInsert {
     grandTotal: a.totals.grandTotal,
     createdBy: a.userId,
   };
+}
+
+// A blank or missing GSTIN means an unregistered supplier.
+export function hasGstin(contact: { gstin: string | null }): boolean {
+  return (contact.gstin ?? "").trim() !== "";
+}
+
+// Item lines take description/HSN/unit from the item; free lines bring their own.
+export function toPurchaseLineRows(
+  inputs: PurchaseLineInput[],
+  built: BuiltPurchaseLines,
+  itemMap: Map<string, ItemRow>,
+): PurchaseLineRow[] {
+  return inputs.map((input, i) => {
+    const line = built.lines[i];
+    if (!line) throw new Error(`toPurchaseLineRows: missing line ${i}.`);
+    const money = {
+      lineNo: i + 1,
+      qtyMilli: line.qtyMilli,
+      rate: line.rate,
+      gross: line.gross,
+      discountAlloc: line.discountAlloc,
+      taxable: line.taxable,
+      gstRateBp: line.gstRateBp,
+    };
+    if (input.kind === "free") {
+      return {
+        ...money,
+        itemId: null,
+        description: input.description,
+        hsnCode: input.hsnCode,
+        designNo: null,
+        unit: input.unit,
+      };
+    }
+    const item = itemMap.get(input.itemId);
+    if (!item) throw new Error(`toPurchaseLineRows: item missing at line ${i}.`);
+    return {
+      ...money,
+      itemId: item.id,
+      description: item.description,
+      hsnCode: item.hsnCode,
+      designNo: item.designNo,
+      unit: item.unit,
+    };
+  });
+}
+
+// Pieces per item, from item lines only (free lines have no stock).
+export function stockLines(
+  rows: { itemId: string | null; qtyMilli: number }[],
+): { itemId: string; qty: number }[] {
+  const out: { itemId: string; qty: number }[] = [];
+  for (const r of rows) {
+    if (r.itemId === null) continue;
+    if (r.qtyMilli % 1000 !== 0) {
+      throw new Error(`stockLines: item qty ${r.qtyMilli} is not whole pieces.`);
+    }
+    out.push({ itemId: r.itemId, qty: r.qtyMilli / 1000 });
+  }
+  return out;
 }
 
 // Purchase: stock goes UP.
@@ -234,17 +295,34 @@ export async function createPurchase(
   );
   const interState = supplier.stateCode !== business.stateCode;
   const fy = getFinancialYear(input.date);
-  const built = buildLines(input.lines, input.discounts, input.date);
+  const built = buildPurchaseLines(
+    input.lines.map((l) => ({
+      isItem: l.kind === "item",
+      qtyMilli: l.qtyMilli,
+      rate: l.rate,
+      gstRateBp: l.gstRateBp,
+    })),
+    input.discounts,
+    input.date,
+    hasGstin(supplier),
+  );
   try {
     return await db.transaction(async (tx) => {
       await assertNotDuplicate(tx, businessId, supplier, input.supplierInvoiceNo);
-      const itemMap = await loadItemsForSale(
-        tx,
-        businessId,
-        input.lines.map((l) => l.itemId),
+      const itemIds = input.lines.flatMap((l) =>
+        l.kind === "item" ? [l.itemId] : [],
       );
+      const itemMap =
+        itemIds.length > 0
+          ? await loadItemsForSale(tx, businessId, itemIds)
+          : new Map<string, ItemRow>();
+      const rows = toPurchaseLineRows(input.lines, built, itemMap);
       const totals = computeTotals(
-        toTaxLines(built, input.lines, itemMap),
+        rows.map((r) => ({
+          hsnCode: r.hsnCode,
+          gstRateBp: r.gstRateBp,
+          taxable: r.taxable,
+        })),
         interState,
       );
       const [invoice] = await tx
@@ -265,16 +343,25 @@ export async function createPurchase(
       if (!invoice) {
         throw new Error("createPurchase: invoice insert returned no row.");
       }
-      await insertLinesAndSummary(
+      await tx
+        .insert(purchaseLines)
+        .values(rows.map((r) => ({ ...r, businessId, invoiceId: invoice.id })));
+      await tx
+        .insert(invoiceTaxSummary)
+        .values(
+          totals.taxSummary.map((r) => ({
+            businessId,
+            invoiceId: invoice.id,
+            ...r,
+          })),
+        );
+      await moveStockForPurchase(
         tx,
         businessId,
         invoice.id,
-        input.lines,
-        built,
-        itemMap,
-        totals.taxSummary,
+        userId,
+        stockLines(rows),
       );
-      await moveStockForPurchase(tx, businessId, invoice.id, userId, input.lines);
       await writePurchaseLedgerAndAudit(tx, {
         businessId,
         userId,
@@ -296,11 +383,54 @@ export async function createPurchase(
   }
 }
 
+export type PurchaseDoc = {
+  invoice: typeof invoices.$inferSelect;
+  lines: (typeof purchaseLines.$inferSelect)[];
+  taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
+};
+
 export async function getPurchase(
   businessId: string,
   invoiceId: string,
-): Promise<InvoiceDoc> {
-  return getInvoiceDoc(businessId, invoiceId, "purchase");
+): Promise<PurchaseDoc> {
+  if (!UUID_PATTERN.test(invoiceId)) {
+    throw new AppError(400, "INVALID_ID", "Invalid invoice id.");
+  }
+  const [invoice] = await db
+    .select()
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.id, invoiceId),
+        eq(invoices.businessId, businessId),
+        eq(invoices.docType, "purchase"),
+      ),
+    )
+    .limit(1);
+  if (!invoice) {
+    throw new AppError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+  }
+  const lines = await db
+    .select()
+    .from(purchaseLines)
+    .where(
+      and(
+        eq(purchaseLines.invoiceId, invoiceId),
+        eq(purchaseLines.businessId, businessId),
+      ),
+    )
+    .orderBy(asc(purchaseLines.lineNo));
+  const taxSummary = await db
+    .select()
+    .from(invoiceTaxSummary)
+    .where(
+      and(
+        eq(invoiceTaxSummary.invoiceId, invoiceId),
+        eq(invoiceTaxSummary.businessId, businessId),
+      ),
+    )
+    .orderBy(asc(invoiceTaxSummary.hsnCode));
+  return { invoice, lines, taxSummary };
 }
 
 // search = supplier name or supplier bill no. Newest first, max 100.
@@ -393,32 +523,38 @@ export async function cancelPurchase(
         `Bill ${invoice.supplierInvoiceNo} is already cancelled.`,
       );
     }
-    const lines = await tx
-      .select({ itemId: invoiceLines.itemId, qty: invoiceLines.qty })
-      .from(invoiceLines)
-      .where(
-        and(
-          eq(invoiceLines.invoiceId, invoiceId),
-          eq(invoiceLines.businessId, businessId),
+    // Only item lines moved stock; raw-material lines have nothing to undo.
+    const lines = stockLines(
+      await tx
+        .select({ itemId: purchaseLines.itemId, qtyMilli: purchaseLines.qtyMilli })
+        .from(purchaseLines)
+        .where(
+          and(
+            eq(purchaseLines.invoiceId, invoiceId),
+            eq(purchaseLines.businessId, businessId),
+            isNotNull(purchaseLines.itemId),
+          ),
         ),
-      );
+    );
     const needed = qtyByItem(lines);
-    // Lock the items (deleted ones too: their stock still counts).
-    const rows = await tx
-      .select({
-        id: items.id,
-        stockQty: items.stockQty,
-        designNo: items.designNo,
-      })
-      .from(items)
-      .where(
-        and(
-          eq(items.businessId, businessId),
-          inArray(items.id, [...needed.keys()]),
-        ),
-      )
-      .for("update");
-    assertCanRemove(needed, new Map(rows.map((r) => [r.id, r])));
+    if (needed.size > 0) {
+      // Lock the items (deleted ones too: their stock still counts).
+      const rows = await tx
+        .select({
+          id: items.id,
+          stockQty: items.stockQty,
+          designNo: items.designNo,
+        })
+        .from(items)
+        .where(
+          and(
+            eq(items.businessId, businessId),
+            inArray(items.id, [...needed.keys()]),
+          ),
+        )
+        .for("update");
+      assertCanRemove(needed, new Map(rows.map((r) => [r.id, r])));
+    }
 
     // All checks passed: now write.
     for (const line of lines) {
