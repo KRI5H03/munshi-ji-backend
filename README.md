@@ -39,8 +39,15 @@ git clone [repo-url]
 cd [repo-folder]
 npm install
 cp .env.example .env
+npm run db:migrate
 npm run dev
 ```
+
+## Deploy
+
+`npm run build`, then `npm start`. `npm start` applies the pending migrations first
+(`src/db/migrate.ts`) and starts the server only if they all succeed. The SQL files are read
+from `src/db/migrations`, so keep `src/` next to `dist/`.
 
 ## Environment variables
 
