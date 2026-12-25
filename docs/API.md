@@ -197,10 +197,7 @@ Send only the fields that change (at least one).
 | `msmeUdhyamNo` | ≤ 30 (uppercased) |
 | `branchAddress` | ≤ 500 |
 | `jurisdiction` | ≤ 100 |
-| `bankName` | ≤ 100 |
-| `bankAccountNo` | 9–18 digits |
-| `ifsc` | `SBIN0001234` (uppercased) |
-| `bankBranch` | ≤ 100 |
+| `trackStock` | true/false. OFF: bills save with no stock check and no stock change |
 | `termsText` | ≤ 2000 |
 
 → `200 { "business": Business }`
@@ -208,6 +205,16 @@ Send only the fields that change (at least one).
 Errors: `400 VALIDATION_FAILED` ("Nothing to update." if empty),
 `403 FORBIDDEN` "Only the owner can edit business details."
 `gstin` / `stateCode` in the body are ignored (stripped).
+
+The bank fields of the profile are read-only here: they copy the bank that
+prints on bills (below).
+
+### `/api/businesses/banks` — the firm's banks
+`GET` (staff too) → `200 { "banks": Bank[] }`, the one that prints on bills first.
+`Bank = { id, name, branch, accountNo, ifsc, printOnBills }`.
+- `POST` (owner) `{ name, branch?, accountNo?, ifsc?, printOnBills?: true }` → `201 { "bank" }`. The first bank prints on bills by itself.
+- `PATCH /:id` (owner), same fields, all optional. `printOnBills: true` moves printing to this bank.
+- `DELETE /:id` (owner) → `204`. Old payments keep its name. `409 BANK_PRINTS_ON_BILLS` while another bank exists.
 
 ---
 
@@ -297,7 +304,7 @@ type Item = {
   id: string; businessId: string;
   description: string;      // "KURTA PAJAMA"
   hsnCode: string;          // "62114290"
-  designNo: string;         // "BC-101", unique per firm (case-insensitive)
+  designNo: string | null;  // "BC-101", unique per firm (case-insensitive); null = none
   unit: string;             // "PCS"
   stockQty: number;         // pieces, never negative
   deletedAt: string | null; createdAt: string; updatedAt: string;
@@ -309,7 +316,7 @@ type Item = {
 |---|---|---|
 | `description` | yes | 1–200 |
 | `hsnCode` | yes | 4–8 digits |
-| `designNo` | yes | 1–50 |
+| `designNo` | no | ≤ 50; blank or `null` = none. Used ones stay unique |
 | `unit` | yes | 1–10 (uppercased) |
 | `openingStock` | no | whole number 0–1,000,000, default 0 |
 
@@ -466,7 +473,7 @@ type InvoiceLine = {
   id: string; businessId: string; invoiceId: string;
   lineNo: number;                 // 1, 2, 3… in print order
   itemId: string;
-  description: string; hsnCode: string; designNo: string; unit: string; // snapshot
+  description: string; hsnCode: string; designNo: string | null; unit: string; // snapshot
   qty: number;
   rate: number;                   // paise per piece
   gross: number;                  // qty × rate
@@ -657,6 +664,10 @@ ledger gets a matching **debit**, status becomes `cancelled`, audit log
 records who and why. If any item now has less stock than this bill added
 (some was already sold), **nothing** is cancelled.
 
+With **Track stock** OFF it is never refused for stock: it takes back what is
+left, stops at 0, and writes `stockShortfall` in the audit log. A bill (sale or
+purchase) saved while OFF moved no stock, so cancelling it changes none.
+
 → `200 { "invoice": Invoice }`
 
 Errors: `400 VALIDATION_FAILED`, `400 INVALID_ID`, `403 FORBIDDEN` (staff),
@@ -687,7 +698,7 @@ date), `404 INVOICE_NOT_FOUND`, `409 BILL_CANCELLED`,
 `GET /api/purchases/:id` also returns `payment`: the active payment if the
 bill is paid, else its latest cancelled payment, else `null`.
 
-`POST /api/purchases` also takes `paid: { mode }` ("Paid" on the form): the
+`POST /api/purchases` also takes `paid: { mode, bankId? }` ("Paid" on the form): the
 bill is paid in full, dated the bill date, in the same transaction. Left out
 = not paid.
 
@@ -718,7 +729,15 @@ Rules (agreed):
   (`src/core/payments.ts`), so cancelling a bill or a receipt re-flows
   everything by itself.
 - **Suppliers.** Each purchase is paid in full by one payment (see
-  `POST /purchases/:id/pay`).
+  `POST /purchases/:id/pay`). Their opening balance is paid in parts
+  (`POST /payments/pay-opening`).
+- **Opening balance.** What was owed BEFORE the "as on" day starts, one
+  amount per side. Receipts clear it first, before any bill. It counts in
+  owed, oldest unpaid date and the statement. Bills and payments dated
+  before it are refused (`400 BEFORE_OPENING`).
+- **Banks.** UPI, bank and cheque payments need `bankId` once the firm has a
+  bank (`400 BANK_REQUIRED`); cash never keeps one. Applies to receive, pay,
+  pay-opening and `paid` on a purchase.
 - **Cancel payment:** owner only, reason required, stays visible as
   cancelled; the ledger gets an opposite entry. Cancelled bills drop out
   of dues.
@@ -746,11 +765,22 @@ unchanged.
 Errors: `400 VALIDATION_FAILED`, `400 FUTURE_DATE`, `400 NOT_A_CUSTOMER`,
 `404 CONTACT_NOT_FOUND`.
 
+### `POST /api/payments/pay-opening` — Firm (staff or owner)
+`{ contactId, date, amount, mode, bankId?, note? }` → `201 { "payment": Payment }`
+(`direction: "paid"`, `invoiceId: null`). Errors: `409 NO_OPENING`,
+`409 MORE_THAN_LEFT` ("Only ₹6,000.00 is left of the opening balance.").
+
+### `PUT /api/contacts/:id/opening-balance` — Owner
+`{ "side": "customer" | "supplier", "amount": 500000, "asOn": "2026-04-01" }` →
+`200 { "opening": … }`. Amount 0 removes it (`"opening": null`). Errors:
+`409 OLDER_ENTRIES` (the party has an older active bill or payment; the message
+says which), `409 OPENING_ALREADY_PAID`, `400 FUTURE_DATE`.
+
 ### `POST /api/payments/:id/cancel` — Owner
 `{ "reason": "1–200 chars" }` → `200 { "payment": Payment }`.
 Errors: `403 FORBIDDEN`, `404 PAYMENT_NOT_FOUND`, `409 ALREADY_CANCELLED`.
 
-### `GET /api/contacts/:id/account?tab=&side=&sort=&page=&pageSize=&all=` — Firm
+### `GET /api/contacts/:id/account?tab=&side=&sort=&from=&to=&page=&pageSize=&all=` — Firm
 The party page: summary cards plus **one page of one tab**.
 `asCustomer` is set for `customer`/`both`, `asSupplier` for
 `supplier`/`both`. Owed, oldest unpaid and the running balance are worked
@@ -762,13 +792,15 @@ out over every bill and ledger line; only `list` is paged.
 - `side`: `customer` | `supplier`, which ledger the Statement shows
   (only matters for a `both` party; never combined).
 - `sort`: `newest` (default) | `oldest` (the older `order=` still works).
-- `all=1`: the whole statement in one go, for Print.
+- `from`, `to`: the statement's dates; default this financial year.
+- `all=1`: the whole range in one go, for Print and Excel.
 
 ```json
 {
   "contact": Contact,
   "today": "2026-12-20",
   "asCustomer": {
+    "opening": { "amount": 500000, "asOn": "2026-04-01", "paid": 200000, "due": 300000, "state": "part_paid" }, // or null
     "owed": 330000, "surplus": 0,
     "oldestUnpaidDate": "2026-11-08", "overdue": false,
     "lastPayment": { "date": "2026-11-20", "amount": 300000, "receiptNo": "R-1/2026-27" },
@@ -777,6 +809,7 @@ out over every bill and ledger line; only `list` is paged.
   },
   "asSupplier": null,
   "tab": "sales", "side": "customer", "order": "newest",
+  "range": { "from": "2026-04-01", "to": "2027-03-31" },
   "list": {
     "rows": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
                "total": 210000, "paid": 210000, "due": 0,
@@ -784,15 +817,19 @@ out over every bill and ledger line; only `list` is paged.
     "page": 1, "pageSize": 50, "total": 45
   },
   "payments": [],   // statement tab: payments whose lines are on this page
-  "totals": null    // statement tab: { "debit", "credit", "closing" } over every line
+  "totals": null    // statement tab: { "opening", "debit", "credit", "closing" } over the whole range
 }
 ```
-Statement rows: `{ "date", "particulars", "debit", "credit", "balance",
-"invoiceId", "paymentId" }`.
+Statement rows: `{ "date", "type", "billNo", "details", "particulars", "debit",
+"credit", "balance", "invoiceId", "paymentId" }`. `type`: `opening` | `sale` |
+`purchase` | `receipt` | `payment` | `kasar` | `cancel`.
+- `totals.opening` = everything before `from`, plus an opening balance dated on
+  `from`. `opening + debit − credit = closing`.
 - `state`: `paid` | `part_paid` | `unpaid` | `cancelled`.
 - `overdue`: customers only, oldest unpaid bill more than 60 days old.
 - `balance` is running debit − credit, oldest first: positive = they owe us
-  (Dr); negative = we owe them / advance (Cr). `totals.closing` equals
+  (Dr); negative = we owe them / advance (Cr). For a range that
+  covers everything `totals.closing` equals
   `owed − surplus` (customers) or `−owed` (suppliers).
 - Errors: `400 INVALID_TAB`, `400 INVALID_SIDE`, `400 INVALID_SORT`,
   `400 INVALID_PAGING`, `404 CONTACT_NOT_FOUND`.

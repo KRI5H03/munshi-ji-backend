@@ -2,6 +2,8 @@ import { duesFor, getAccountPage } from "../services/account.service.js";
 import type { Request, Response } from "express";
 import { parseOrder, parsePaging, parseSearch } from "../core/paging.js";
 import { setOpening } from "../services/opening.service.js";
+import { parseRange } from "../core/statement.js";
+import { todayInIndia } from "../core/payments.js";
 import { AppError } from "../utils/AppError.js";
 import { contactUsage, deleteContactIfUnused } from "../services/contact-usage.service.js";
 import {
@@ -42,8 +44,8 @@ export async function listContactsController(
   res.status(200).json({ contacts: p.rows, ...meta });
 }
 
-// GET /contacts/:id/account?tab=sales|purchases|statement&side=customer|supplier&sort=newest|oldest&page=&pageSize=&all=1
-// The party page: summary cards plus one page of the chosen tab. all=1 (Print) sends the whole statement.
+// GET /contacts/:id/account?tab=sales|purchases|statement&side=customer|supplier&sort=newest|oldest&from=&to=&page=&pageSize=&all=1
+// The party page: summary cards plus one page of the chosen tab. from/to: the statement's dates (default this financial year); all=1 (Print, Excel) sends that whole range.
 export async function getAccountController(req: Request, res: Response): Promise<void> {
   if (!req.businessId) throw new Error("getAccountController: requireTenant must run first.");
   const id = typeof req.params.id === "string" ? req.params.id : undefined;
@@ -62,6 +64,7 @@ export async function getAccountController(req: Request, res: Response): Promise
       side,
       order: parseOrder(req.query.sort ?? req.query.order),
       paging: parsePaging(req.query),
+      range: parseRange(req.query, todayInIndia()),
       all: req.query.all === "1",
     }),
   );
