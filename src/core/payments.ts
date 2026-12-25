@@ -6,8 +6,12 @@
 // (an advance that the next bill uses up). Cancelled bills and cancelled
 // receipts simply drop out, so everything re-flows by itself.
 //
+// Opening balance: what was owed before the "as on" day. The pot clears it FIRST,
+// before any bill, and until it is clear its date is the oldest unpaid date.
+//
 // Suppliers: each purchase is paid in full by its own payment, so a purchase
-// is "paid" when it has an active payment, else "unpaid".
+// is "paid" when it has an active payment, else "unpaid". Their opening balance is
+// cleared in parts, by payments that have no purchase.
 
 export type BillState = "paid" | "part_paid" | "unpaid" | "cancelled";
 
@@ -33,7 +37,16 @@ export type BillAllocation = {
   state: BillState;
 };
 
+export type Opening = { amount: number; asOn: string };
+export type OpeningState = Opening & { paid: number; due: number; state: BillState };
+
+export function openingState(o: Opening, paid: number): OpeningState {
+  const due = o.amount - paid;
+  return { amount: o.amount, asOn: o.asOn, paid, due, state: due === 0 ? "paid" : paid > 0 ? "part_paid" : "unpaid" };
+}
+
 export type Dues = {
+  opening: OpeningState | null;
   bills: BillAllocation[]; // oldest first
   billed: number; // active bills
   credited: number; // active receipts, amount + kasar
@@ -53,8 +66,8 @@ export function byOldest<T extends { date: string; seq: number }>(a: T, b: T): n
   return a.date < b.date ? -1 : a.date > b.date ? 1 : a.seq - b.seq;
 }
 
-/** FIFO: clears the oldest active bill first with all active credits. */
-export function allocateFifo(bills: DueBill[], credits: Credit[]): Dues {
+/** FIFO: clears the opening balance, then the oldest active bill first, with all active credits. */
+export function allocateFifo(bills: DueBill[], credits: Credit[], open: Opening | null = null): Dues {
   let pot = 0;
   for (const c of credits) {
     assertPaise("amount", c.amount);
@@ -64,6 +77,13 @@ export function allocateFifo(bills: DueBill[], credits: Credit[]): Dues {
   const credited = pot;
   let billed = 0;
   let oldestUnpaidDate: string | null = null;
+  let opening: OpeningState | null = null;
+  if (open) {
+    assertPaise("opening balance", open.amount);
+    opening = openingState(open, Math.min(pot, open.amount));
+    pot -= opening.paid;
+    if (opening.due > 0) oldestUnpaidDate = open.asOn;
+  }
   const out: BillAllocation[] = [];
   for (const b of [...bills].sort(byOldest)) {
     assertPaise("bill total", b.total);
@@ -79,12 +99,14 @@ export function allocateFifo(bills: DueBill[], credits: Credit[]): Dues {
     if (due > 0 && oldestUnpaidDate === null) oldestUnpaidDate = b.date;
     out.push({ id: b.id, total: b.total, paid, due, state });
   }
+  const charged = billed + (opening?.amount ?? 0);
   return {
+    opening,
     bills: out,
     billed,
     credited,
-    owed: Math.max(0, billed - credited),
-    surplus: Math.max(0, credited - billed),
+    owed: Math.max(0, charged - credited),
+    surplus: Math.max(0, credited - charged),
     oldestUnpaidDate,
   };
 }
@@ -101,9 +123,10 @@ export function previewReceipt(
   credits: Credit[],
   amount: number,
   kasar: number,
+  open: Opening | null = null,
 ): ReceiptPreview {
-  const before = allocateFifo(bills, credits);
-  const dues = allocateFifo(bills, [...credits, { amount, kasar, cancelled: false }]);
+  const before = allocateFifo(bills, credits, open);
+  const dues = allocateFifo(bills, [...credits, { amount, kasar, cancelled: false }], open);
   const was = new Map(before.bills.map((b) => [b.id, b.due]));
   const cleared = dues.bills
     .map((b) => ({ id: b.id, before: was.get(b.id) ?? 0, after: b.due }))

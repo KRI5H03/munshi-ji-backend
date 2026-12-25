@@ -23,6 +23,7 @@ import {
   stockMovements,
 } from "../db/schema/index.js";
 import { nextSerial, type Tx } from "./counter.service.js";
+import { assertNotBeforeOpening } from "./opening.service.js";
 import { returnStock } from "./stock-return.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
@@ -348,6 +349,7 @@ export async function createSale(
     if (!invoice) {
       throw new Error("createSale: invoice insert returned no row.");
     }
+    await assertNotBeforeOpening(tx, { businessId, contactId: billedTo.id, side: "customer", date: input.date, what: "Bill" });
     await insertLinesAndSummary(
       tx,
       businessId,

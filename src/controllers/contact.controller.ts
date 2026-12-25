@@ -1,6 +1,7 @@
 import { duesFor, getAccountPage } from "../services/account.service.js";
 import type { Request, Response } from "express";
 import { parseOrder, parsePaging, parseSearch } from "../core/paging.js";
+import { setOpening } from "../services/opening.service.js";
 import { AppError } from "../utils/AppError.js";
 import { contactUsage, deleteContactIfUnused } from "../services/contact-usage.service.js";
 import {
@@ -64,6 +65,14 @@ export async function getAccountController(req: Request, res: Response): Promise
       all: req.query.all === "1",
     }),
   );
+}
+
+// Owner only.
+export async function setOpeningController(req: Request, res: Response): Promise<void> {
+  if (!req.businessId) throw new Error("setOpeningController: requireTenant must run first.");
+  if (!req.userId) throw new Error("setOpeningController: requireAuth must run first.");
+  if (req.role !== "owner") throw new AppError(403, "FORBIDDEN", "Only the owner can set an opening balance.");
+  res.status(200).json({ opening: await setOpening(req.businessId, req.userId, String(req.params.id), req.body) });
 }
 
 export async function getContactController(

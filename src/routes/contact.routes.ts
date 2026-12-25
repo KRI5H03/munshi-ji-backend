@@ -5,6 +5,7 @@ import {
   getAccountController,
   getContactController,
   listContactsController,
+  setOpeningController,
   updateContactController,
 } from "../controllers/contact.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
@@ -14,6 +15,7 @@ import {
   createContactSchema,
   updateContactSchema,
 } from "../validators/contact.validator.js";
+import { setOpeningSchema } from "../validators/opening.validator.js";
 
 const router = Router();
 router.post(
@@ -33,5 +35,6 @@ router.patch(
   validateBody(updateContactSchema),
   updateContactController,
 );
+router.put("/:id/opening-balance", requireAuth, requireTenant, validateBody(setOpeningSchema), setOpeningController);
 router.delete("/:id", requireAuth, requireTenant, deleteContactController);
 export default router;

@@ -32,6 +32,7 @@ import { getFinancialYear } from "../core/fy.js";
 import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
+import { assertNotBeforeOpening } from "./opening.service.js";
 import { returnStock } from "./stock-return.js";
 import {
   activePurchasePayment,
@@ -354,6 +355,7 @@ export async function createPurchase(
       if (!invoice) {
         throw new Error("createPurchase: invoice insert returned no row.");
       }
+      await assertNotBeforeOpening(tx, { businessId, contactId: supplier.id, side: "supplier", date: input.date, what: "Bill" });
       await tx
         .insert(purchaseLines)
         .values(rows.map((r) => ({ ...r, businessId, invoiceId: invoice.id })));

@@ -11,6 +11,7 @@ import { db } from "../db/connection.js";
 import type { Tx } from "./counter.service.js";
 import { AppError } from "../utils/AppError.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
+import { assertNotBeforeOpening } from "./opening.service.js";
 import { bankForPayment } from "./bank.service.js";
 import { getFinancialYear } from "../core/fy.js";
 import { todayInIndia } from "../core/payments.js";
@@ -69,6 +70,7 @@ export async function receivePayment(
     if (contact.contactType === "supplier") {
       throw new AppError(400, "NOT_A_CUSTOMER", `${contact.name} is a supplier, not a customer.`);
     }
+    await assertNotBeforeOpening(tx, { businessId, contactId: contact.id, side: "customer", date: input.date, what: "Payment" });
     const bankId = await bankForPayment(tx, businessId, input.mode, input.bankId);
     const fy = getFinancialYear(input.date);
     const serial = await nextReceiptSerial(tx, businessId, fy);

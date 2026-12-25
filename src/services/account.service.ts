@@ -1,17 +1,20 @@
 // The party page: what a customer owes us / what we owe a supplier, their
 // bills with paid status, and a Busy-style statement. All calculated live.
 import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
-import { firmBanks, invoices, ledgerEntries, payments } from "../db/schema/index.js";
+import { firmBanks, invoices, ledgerEntries, openingBalances, payments } from "../db/schema/index.js";
 import { db } from "../db/connection.js";
 import { getContact } from "./contact.service.js";
 import { slicePage, type Page, type Paging } from "../core/paging.js";
 import {
   allocateFifo,
   isOverdue,
+  openingState,
   purchaseState,
   todayInIndia,
   type BillState,
   type DueBill,
+  type Opening,
+  type OpeningState,
 } from "../core/payments.js";
 
 type Side = "customer" | "supplier";
@@ -53,6 +56,7 @@ export type StatementRow = {
 };
 
 export type AccountSide = {
+  opening: OpeningState | null;
   owed: number;
   surplus: number;
   oldestUnpaidDate: string | null;
@@ -104,6 +108,13 @@ async function paymentsOf(businessId: string, contactIds: string[], side: Side) 
     .orderBy(asc(payments.date), asc(payments.createdAt));
 }
 
+async function openingsOf(businessId: string, contactIds: string[]) {
+  return db
+    .select()
+    .from(openingBalances)
+    .where(and(eq(openingBalances.businessId, businessId), inArray(openingBalances.contactId, contactIds)));
+}
+
 type BillRow = Awaited<ReturnType<typeof billsOf>>[number];
 type PaymentRow = Awaited<ReturnType<typeof paymentsOf>>[number];
 
@@ -114,13 +125,15 @@ function toDueBill(b: BillRow): DueBill {
 }
 
 /** Owed, oldest unpaid and per-bill state for one side of one party. */
-export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today: string) {
+export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today: string, open: Opening | null = null) {
   if (side === "customer") {
     const dues = allocateFifo(
       bills.map(toDueBill),
       pays.map((p) => ({ amount: p.amount, kasar: p.kasar, cancelled: p.status === "cancelled" })),
+      open,
     );
     return {
+      opening: dues.opening,
       owed: dues.owed,
       surplus: dues.surplus,
       oldestUnpaidDate: dues.oldestUnpaidDate,
@@ -128,10 +141,13 @@ export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today
       perBill: new Map(dues.bills.map((b) => [b.id, { paid: b.paid, due: b.due, state: b.state, paymentId: null as string | null }])),
     };
   }
-  const payOf = new Map(pays.filter((p) => p.status === "active").map((p) => [p.invoiceId!, p.id]));
+  const active = pays.filter((p) => p.status === "active");
+  const payOf = new Map(active.filter((p) => p.invoiceId).map((p) => [p.invoiceId!, p.id]));
+  // Payments without a purchase pay the opening balance, in parts.
+  const opening = open && openingState(open, active.filter((p) => !p.invoiceId).reduce((s, p) => s + p.amount, 0));
   const perBill = new Map<string, { paid: number; due: number; state: BillState; paymentId: string | null }>();
-  let owed = 0;
-  let oldestUnpaidDate: string | null = null;
+  let owed = opening?.due ?? 0;
+  let oldestUnpaidDate: string | null = owed > 0 ? open!.asOn : null;
   for (const b of [...bills].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : seq(x) - seq(y)))) {
     const paymentId = payOf.get(b.id) ?? null;
     const state = purchaseState(b.status === "cancelled", b.grandTotal, paymentId !== null);
@@ -141,7 +157,7 @@ export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today
     if (due > 0 && oldestUnpaidDate === null) oldestUnpaidDate = b.date;
     perBill.set(b.id, { paid, due, state, paymentId });
   }
-  return { owed, surplus: 0, oldestUnpaidDate, overdue: false, perBill };
+  return { opening, owed, surplus: 0, oldestUnpaidDate, overdue: false, perBill };
 }
 
 function lastPaymentOf(pays: PaymentRow[]) {
@@ -196,12 +212,13 @@ async function statementOf(businessId: string, contactId: string, side: Side): P
 }
 
 async function sideOf(businessId: string, contactId: string, side: Side, order: Order, today: string): Promise<AccountSide> {
-  const [bills, pays, statement] = await Promise.all([
+  const [bills, pays, statement, openings] = await Promise.all([
     billsOf(businessId, [contactId], side),
     paymentsOf(businessId, [contactId], side),
     statementOf(businessId, contactId, side),
+    openingsOf(businessId, [contactId]),
   ]);
-  const d = sideDues(side, bills, pays, today);
+  const d = sideDues(side, bills, pays, today, openings.find((o) => o.side === side));
   const billNo = new Map(bills.map((b) => [b.id, side === "customer" ? b.invoiceNo : b.supplierInvoiceNo]));
   const list: AccountBill[] = bills.map((b) => {
     const s = d.perBill.get(b.id)!;
@@ -209,6 +226,7 @@ async function sideOf(businessId: string, contactId: string, side: Side, order: 
   });
   if (order === "newest") list.reverse();
   return {
+    opening: d.opening,
     owed: d.owed,
     surplus: d.surplus,
     oldestUnpaidDate: d.oldestUnpaidDate,
@@ -260,16 +278,18 @@ export async function duesFor(businessId: string, contactIds: string[]): Promise
   const out = new Map<string, DuesSummary>();
   if (contactIds.length === 0) return out;
   const today = todayInIndia();
-  const [sales, receipts, purchases, paid] = await Promise.all([
+  const [sales, receipts, purchases, paid, openings] = await Promise.all([
     billsOf(businessId, contactIds, "customer"),
     paymentsOf(businessId, contactIds, "customer"),
     billsOf(businessId, contactIds, "supplier"),
     paymentsOf(businessId, contactIds, "supplier"),
+    openingsOf(businessId, contactIds),
   ]);
   const group = <T extends { contactId: string }>(rows: T[], id: string) => rows.filter((r) => r.contactId === id);
   for (const id of contactIds) {
-    const c = sideDues("customer", group(sales, id), group(receipts, id), today);
-    const s = sideDues("supplier", group(purchases, id), group(paid, id), today);
+    const open = (side: Side) => openings.find((o) => o.contactId === id && o.side === side);
+    const c = sideDues("customer", group(sales, id), group(receipts, id), today, open("customer"));
+    const s = sideDues("supplier", group(purchases, id), group(paid, id), today, open("supplier"));
     out.set(id, { owed: c.owed, surplus: c.surplus, oldestUnpaidDate: c.oldestUnpaidDate, overdue: c.overdue, supplierOwed: s.owed });
   }
   return out;
@@ -292,6 +312,7 @@ export type AccountQuery = {
 };
 
 export type SideSummary = {
+  opening: OpeningState | null;
   owed: number;
   surplus: number;
   oldestUnpaidDate: string | null;
@@ -304,6 +325,7 @@ export type SideSummary = {
 function summaryOf(s: AccountSide, order: Order): SideSummary {
   const oldestFirst = order === "oldest" ? s.bills : [...s.bills].reverse();
   return {
+    opening: s.opening,
     owed: s.owed,
     surplus: s.surplus,
     oldestUnpaidDate: s.oldestUnpaidDate,
