@@ -24,7 +24,7 @@ export async function createItem(
         businessId,
         description: input.description,
         hsnCode: input.hsnCode,
-        designNo: input.designNo,
+        designNo: input.designNo ?? null,
         unit: input.unit,
         stockQty: input.openingStock,
       })
@@ -104,7 +104,8 @@ export async function updateItem(
     .set({
       description: input.description ?? existing.description,
       hsnCode: input.hsnCode ?? existing.hsnCode,
-      designNo: input.designNo ?? existing.designNo,
+      // null clears it; left out keeps it.
+      designNo: input.designNo === undefined ? existing.designNo : input.designNo,
       unit: input.unit ?? existing.unit,
       updatedAt: new Date(),
     })
