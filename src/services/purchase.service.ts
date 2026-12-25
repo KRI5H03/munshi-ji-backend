@@ -1,9 +1,10 @@
-import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { likePattern, type ListQuery } from "../core/paging.js";
 import {
   auditLogs,
   businesses,
   contacts,
+  firmBanks,
   invoices,
   invoiceTaxSummary,
   items,
@@ -383,6 +384,7 @@ export async function createPurchase(
         await insertPurchasePayment(tx, businessId, userId, invoice, {
           date: input.date,
           mode: input.paid.mode,
+          bankId: input.paid.bankId,
         });
       }
       return invoice;
@@ -401,7 +403,7 @@ export type PurchaseDoc = {
   lines: (typeof purchaseLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
   /** The active payment if paid, else the latest cancelled one, else null. */
-  payment: typeof payments.$inferSelect | null;
+  payment: (typeof payments.$inferSelect & { bankName: string | null }) | null;
 };
 
 export async function getPurchase(
@@ -446,8 +448,9 @@ export async function getPurchase(
     )
     .orderBy(asc(invoiceTaxSummary.hsnCode));
   const [payment] = await db
-    .select()
+    .select({ ...getTableColumns(payments), bankName: firmBanks.name })
     .from(payments)
+    .leftJoin(firmBanks, eq(firmBanks.id, payments.bankId))
     .where(and(eq(payments.invoiceId, invoiceId), eq(payments.businessId, businessId)))
     .orderBy(sql`${payments.status} = 'active' desc`, desc(payments.createdAt))
     .limit(1);

@@ -11,6 +11,7 @@ import { db } from "../db/connection.js";
 import type { Tx } from "./counter.service.js";
 import { AppError } from "../utils/AppError.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
+import { bankForPayment } from "./bank.service.js";
 import { getFinancialYear } from "../core/fy.js";
 import { todayInIndia } from "../core/payments.js";
 import type {
@@ -68,6 +69,7 @@ export async function receivePayment(
     if (contact.contactType === "supplier") {
       throw new AppError(400, "NOT_A_CUSTOMER", `${contact.name} is a supplier, not a customer.`);
     }
+    const bankId = await bankForPayment(tx, businessId, input.mode, input.bankId);
     const fy = getFinancialYear(input.date);
     const serial = await nextReceiptSerial(tx, businessId, fy);
     const no = receiptNo(serial, fy);
@@ -84,6 +86,7 @@ export async function receivePayment(
         amount: input.amount,
         kasar: input.kasar,
         mode: input.mode,
+        bankId,
         note: input.note || null,
         createdBy: userId,
       })
@@ -139,9 +142,10 @@ export async function insertPurchasePayment(
   businessId: string,
   userId: string,
   invoice: PurchaseForPayment,
-  p: { date: string; mode: Mode; note?: string | undefined },
+  p: { date: string; mode: Mode; bankId?: string | undefined; note?: string | undefined },
 ): Promise<PaymentRow> {
   assertNotFuture(p.date);
+  const bankId = await bankForPayment(tx, businessId, p.mode, p.bankId);
   const [payment] = await tx
     .insert(payments)
     .values({
@@ -153,6 +157,7 @@ export async function insertPurchasePayment(
       date: p.date,
       amount: invoice.grandTotal,
       mode: p.mode,
+      bankId,
       note: p.note || null,
       createdBy: userId,
     })

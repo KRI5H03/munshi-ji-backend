@@ -14,16 +14,7 @@ export const updateBusinessSchema = z
     msmeUdhyamNo: z.string().trim().toUpperCase().max(30),
     branchAddress: z.string().trim().max(500),
     jurisdiction: z.string().trim().max(100),
-    bankName: z.string().trim().max(100),
-    bankAccountNo: z
-      .string()
-      .regex(/^\d{9,18}$/, "Account number must be 9-18 digits"),
-    ifsc: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Invalid IFSC"),
-    bankBranch: z.string().trim().max(100),
+    // Banks have their own list: /businesses/banks.
     termsText: z.string().trim().max(2000),
     trackStock: z.boolean(),
   })

@@ -1,7 +1,7 @@
 // The party page: what a customer owes us / what we owe a supplier, their
 // bills with paid status, and a Busy-style statement. All calculated live.
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { invoices, ledgerEntries, payments } from "../db/schema/index.js";
+import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { firmBanks, invoices, ledgerEntries, payments } from "../db/schema/index.js";
 import { db } from "../db/connection.js";
 import { getContact } from "./contact.service.js";
 import { slicePage, type Page, type Paging } from "../core/paging.js";
@@ -36,6 +36,7 @@ export type AccountPayment = {
   amount: number;
   kasar: number;
   mode: string;
+  bankName: string | null; // UPI, bank, cheque
   note: string | null;
   status: "active" | "cancelled";
   cancelReason: string | null;
@@ -90,8 +91,9 @@ async function billsOf(businessId: string, contactIds: string[], side: Side) {
 
 async function paymentsOf(businessId: string, contactIds: string[], side: Side) {
   return db
-    .select()
+    .select({ ...getTableColumns(payments), bankName: firmBanks.name })
     .from(payments)
+    .leftJoin(firmBanks, eq(firmBanks.id, payments.bankId))
     .where(
       and(
         eq(payments.businessId, businessId),
@@ -223,6 +225,7 @@ async function sideOf(businessId: string, contactId: string, side: Side, order: 
         amount: p.amount,
         kasar: p.kasar,
         mode: p.mode,
+        bankName: p.bankName,
         note: p.note,
         status: p.status,
         cancelReason: p.cancelReason,

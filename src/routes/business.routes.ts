@@ -5,6 +5,13 @@ import {
   getBusinessController,
   updateBusinessController,
 } from "../controllers/business.controller.js";
+import {
+  createBankController,
+  deleteBankController,
+  listBanksController,
+  updateBankController,
+} from "../controllers/bank.controller.js";
+import { createBankSchema, updateBankSchema } from "../validators/bank.validator.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { requireTenant } from "../middleware/tenant.middleware.js";
 import { validateBody } from "../middleware/validate.middleware.js";
@@ -29,5 +36,10 @@ router.patch(
   validateBody(updateBusinessSchema),
   updateBusinessController,
 );
+
+router.get("/banks", requireAuth, requireTenant, listBanksController);
+router.post("/banks", requireAuth, requireTenant, validateBody(createBankSchema), createBankController);
+router.patch("/banks/:id", requireAuth, requireTenant, validateBody(updateBankSchema), updateBankController);
+router.delete("/banks/:id", requireAuth, requireTenant, deleteBankController);
 
 export default router;

@@ -100,7 +100,10 @@ export const createPurchaseSchema = z.object({
   station: z.string().trim().max(100).optional(),
   // "Paid" on the form: the bill is paid in full on the bill date. Left out = not paid.
   paid: z
-    .object({ mode: z.enum(["cash", "upi", "bank", "cheque"], { message: "Choose cash, UPI, bank or cheque" }) })
+    .object({
+      mode: z.enum(["cash", "upi", "bank", "cheque"], { message: "Choose cash, UPI, bank or cheque" }),
+      bankId: uuid("bank id").optional(),
+    })
     .optional(),
 });
 
