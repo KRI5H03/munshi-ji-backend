@@ -52,6 +52,9 @@ export const paymentDirection = pgEnum("payment_direction", [
   "paid",
 ]);
 
+// Which account of a party: customer = they owe us, supplier = we owe them.
+export const accountSide = pgEnum("account_side", ["customer", "supplier"]);
+
 export const auditAction = pgEnum("audit_action", [
   "create",
   "update",

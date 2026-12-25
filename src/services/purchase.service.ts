@@ -28,6 +28,7 @@ import {
   type BuiltPurchaseLines,
 } from "../core/purchase.js";
 import { getFinancialYear } from "../core/fy.js";
+import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
 import { lockItemsInOrder } from "./stock-lock.js";
@@ -500,7 +501,7 @@ export function qtyByItem(
 // Undoing a purchase must not push any stock below 0.
 export function assertCanRemove(
   needed: Map<string, number>,
-  stock: Map<string, { stockQty: number; designNo: string }>,
+  stock: Map<string, { stockQty: number; designNo: string | null; description: string }>,
 ): void {
   for (const [itemId, qty] of needed) {
     const item = stock.get(itemId);
@@ -509,7 +510,7 @@ export function assertCanRemove(
       throw new AppError(
         409,
         "INSUFFICIENT_STOCK",
-        `Cannot cancel: only ${item.stockQty} of ${item.designNo} left, but this bill added ${qty}.`,
+        `Cannot cancel: only ${item.stockQty} of ${itemLabel(item)} left, but this bill added ${qty}.`,
       );
     }
   }

@@ -20,7 +20,7 @@ export const items = pgTable(
       .references(() => businesses.id),
     description: text("description").notNull(),
     hsnCode: varchar("hsn_code", { length: 8 }).notNull(),
-    designNo: text("design_no").notNull(),
+    designNo: text("design_no"), // optional; the ones used stay unique (nulls never clash)
     unit: text("unit").notNull(),
     stockQty: integer("stock_qty").notNull().default(0),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

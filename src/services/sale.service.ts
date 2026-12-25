@@ -40,6 +40,7 @@ import {
 import { formatInvoiceNo } from "../core/invoiceNumber.js";
 import type { TaxLine, TaxSummaryRow } from "../core/tax.js";
 import { getFinancialYear } from "../core/fy.js";
+import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
 
@@ -118,7 +119,7 @@ export function checkStock(
       throw new AppError(
         400,
         "INSUFFICIENT_STOCK",
-        `Only ${item.stockQty} left of ${item.designNo}.`,
+        `Only ${item.stockQty} left of ${itemLabel(item)}.`,
       );
     }
   }

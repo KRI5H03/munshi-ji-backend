@@ -15,6 +15,7 @@ import {
 import { businesses } from "./businesses.js";
 import { contacts } from "./contacts.js";
 import { invoices } from "./invoices.js";
+import { firmBanks } from "./firm_banks.js";
 import { users } from "./users.js";
 import { invoiceStatus, paymentDirection, paymentMode } from "./enum.js";
 
@@ -35,12 +36,14 @@ export const payments = pgTable(
     fy: char("fy", { length: 7 }).notNull(),
     serial: integer("serial"),
     receiptNo: text("receipt_no"),
-    // Paid only: the purchase bill this pays in full.
+    // Paid only: the purchase bill this pays in full. Empty = it pays part of the opening balance.
     invoiceId: uuid("invoice_id").references(() => invoices.id),
     date: date("date", { mode: "string" }).notNull(),
     amount: bigint("amount", { mode: "number" }).notNull(), // paise
     kasar: bigint("kasar", { mode: "number" }).notNull().default(0), // paise written off
     mode: paymentMode("mode").notNull(),
+    // UPI, bank and cheque: which of the firm's banks. Older payments have none.
+    bankId: uuid("bank_id").references(() => firmBanks.id),
     note: text("note"),
     status: invoiceStatus("status").notNull().default("active"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -59,8 +62,9 @@ export const payments = pgTable(
     check(
       "payments_direction_shape",
       sql`(direction = 'received' and serial is not null and serial >= 1 and receipt_no is not null and invoice_id is null)
-       or (direction = 'paid' and serial is null and receipt_no is null and invoice_id is not null and kasar = 0)`,
+       or (direction = 'paid' and serial is null and receipt_no is null and kasar = 0)`,
     ),
+    check("payments_cash_has_no_bank", sql`mode <> 'cash' or bank_id is null`),
     check(
       "payments_cancel_shape",
       sql`(status = 'active' and cancelled_at is null and cancelled_by is null and cancel_reason is null)

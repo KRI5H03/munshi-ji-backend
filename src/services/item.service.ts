@@ -8,6 +8,7 @@ import type {
   CreateItemInput,
   UpdateItemInput,
 } from "../validators/item.validator.js";
+import { itemLabel } from "../core/itemLabel.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
 
 export async function createItem(
@@ -154,7 +155,7 @@ export async function adjustStock(
       throw new AppError(
         409,
         "INSUFFICIENT_STOCK",
-        `Only ${item.stockQty} left of ${item.designNo}.`,
+        `Only ${item.stockQty} left of ${itemLabel(item)}.`,
       );
     }
     await tx.insert(stockMovements).values({
