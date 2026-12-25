@@ -7,11 +7,11 @@ import { duesFor, getAccount } from "../../src/services/account.service.js";
 import { deleteContactIfUnused } from "../../src/services/contact-usage.service.js";
 import { updateContact } from "../../src/services/contact.service.js";
 import { setOpening, type Side } from "../../src/services/opening.service.js";
-import { cancelPayment, receivePayment } from "../../src/services/payment.service.js";
+import { cancelPayment, payOpening, receivePayment } from "../../src/services/payment.service.js";
 import { createPurchase } from "../../src/services/purchase.service.js";
 import { cancelSale, createSale } from "../../src/services/sale.service.js";
 import { createPurchaseSchema, createSaleSchema } from "../../src/validators/invoice.validator.js";
-import { receivePaymentSchema } from "../../src/validators/payment.validator.js";
+import { payOpeningSchema, receivePaymentSchema } from "../../src/validators/payment.validator.js";
 import { codeOf, makeFirm } from "./helpers.js";
 
 describe.skipIf(process.env.INTEGRATION !== "1")("opening balance (Postgres)", () => {
@@ -92,6 +92,41 @@ describe.skipIf(process.env.INTEGRATION !== "1")("opening balance (Postgres)", (
     expect(await codeOf(open(1, "2026-10-01", "supplier", f.customerId))).toBe("NOT_A_SUPPLIER");
     expect(await codeOf(open(1, "2099-01-01"))).toBe("FUTURE_DATE");
     expect(await codeOf(updateContact(f.businessId, f.bothId, { contactType: "customer" }))).toBe("HAS_OPENING");
+  });
+
+  describe("paying a supplier's opening balance", () => {
+    const pay = (amount: number, date = "2026-11-20") =>
+      payOpening(f.businessId, f.userId, payOpeningSchema.parse({ contactId: f.supplierId, date, amount, mode: "cash" }));
+    const owe = async () => (await getAccount(f.businessId, f.supplierId, "oldest")).asSupplier!;
+
+    it("in parts, never more than is left; the purchase stays unpaid", async () => {
+      expect(await codeOf(pay(100))).toBe("NO_OPENING");
+      await open(1_000_000, "2026-10-01", "supplier");
+      await buy("2026-10-10"); // ₹1,050
+      await pay(400_000);
+      expect(await owe()).toMatchObject({ owed: 705_000, oldestUnpaidDate: "2026-10-01", opening: { paid: 400_000, due: 600_000, state: "part_paid" }, bills: [{ state: "unpaid" }] });
+      await expect(pay(600_001)).rejects.toMatchObject({ code: "MORE_THAN_LEFT", message: "Only ₹6,000.00 is left of the opening balance." });
+      const last = await pay(600_000);
+      expect(await owe()).toMatchObject({ owed: 105_000, oldestUnpaidDate: "2026-10-10", opening: { due: 0, state: "paid" } });
+      expect(await codeOf(pay(1))).toBe("MORE_THAN_LEFT");
+      await cancelPayment(f.businessId, f.userId, last.id, { reason: "test" });
+      expect(await owe()).toMatchObject({ owed: 705_000, opening: { due: 600_000 } });
+    });
+    it("cannot be set below what is paid, removed, or moved past a payment", async () => {
+      await open(1_000_000, "2026-10-01", "supplier");
+      await pay(400_000, "2026-10-05");
+      expect(await codeOf(open(399_999, "2026-10-01", "supplier"))).toBe("OPENING_ALREADY_PAID");
+      expect(await codeOf(open(0, "2026-10-01", "supplier"))).toBe("OPENING_ALREADY_PAID");
+      expect(await codeOf(open(1_000_000, "2026-10-06", "supplier"))).toBe("OLDER_ENTRIES");
+      expect(await codeOf(pay(100, "2026-09-30"))).toBe("BEFORE_OPENING");
+      expect(await codeOf(open(400_000, "2026-10-01", "supplier"))).toBe("OK");
+    });
+    it("10 payments at once take exactly what is left", async () => {
+      await open(500_000, "2026-10-01", "supplier");
+      const got = await Promise.all(Array.from({ length: 10 }, () => codeOf(pay(100_000))));
+      expect(got.filter((c) => c === "OK")).toHaveLength(5);
+      expect((await owe()).owed).toBe(0);
+    });
   });
 
   it("the party cannot be deleted until it is removed; every change is in the audit log", async () => {

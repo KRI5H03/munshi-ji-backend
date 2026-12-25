@@ -21,6 +21,17 @@ export const receivePaymentSchema = z.object({
 });
 export type ReceivePaymentInput = z.infer<typeof receivePaymentSchema>;
 
+// Part (or all) of what we owed a supplier before the opening date.
+export const payOpeningSchema = z.object({
+  contactId: z.string().regex(UUID_PATTERN, "Invalid contact id"),
+  date,
+  amount: z.number().int().min(1, "Amount must be more than ₹0").max(MAX_PAISE), // paise
+  mode,
+  bankId,
+  note,
+});
+export type PayOpeningInput = z.infer<typeof payOpeningSchema>;
+
 // A purchase paid in full.
 export const markPaidSchema = z.object({ date, mode, bankId, note });
 export type MarkPaidInput = z.infer<typeof markPaidSchema>;
