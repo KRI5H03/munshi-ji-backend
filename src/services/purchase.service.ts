@@ -33,7 +33,7 @@ import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
 import { assertNotBeforeOpening } from "./opening.service.js";
-import { returnStock } from "./stock-return.js";
+import { billMovedStock, returnStock } from "./stock-return.js";
 import {
   activePurchasePayment,
   assertNotFuture,
@@ -404,6 +404,7 @@ export type PurchaseDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof purchaseLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
+  stockMoved: boolean; // false for raw material only, or saved with stock tracking off
   /** The active payment if paid, else the latest cancelled one, else null. */
   payment: (typeof payments.$inferSelect & { bankName: string | null }) | null;
 };
@@ -456,7 +457,7 @@ export async function getPurchase(
     .where(and(eq(payments.invoiceId, invoiceId), eq(payments.businessId, businessId)))
     .orderBy(sql`${payments.status} = 'active' desc`, desc(payments.createdAt))
     .limit(1);
-  return { invoice, lines, taxSummary, payment: payment ?? null };
+  return { invoice, lines, taxSummary, payment: payment ?? null, stockMoved: await billMovedStock(businessId, invoiceId) };
 }
 
 // search = supplier name or supplier bill no. Newest first, max 100.

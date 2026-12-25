@@ -6,7 +6,7 @@ import { auditLogs, items, stockMovements } from "../../src/db/schema/index.js";
 import { updateBusiness } from "../../src/services/business.service.js";
 import { adjustStock } from "../../src/services/item.service.js";
 import { cancelPurchase, createPurchase } from "../../src/services/purchase.service.js";
-import { cancelSale, createSale } from "../../src/services/sale.service.js";
+import { cancelSale, createSale, getSale } from "../../src/services/sale.service.js";
 import { createPurchaseSchema, createSaleSchema } from "../../src/validators/invoice.validator.js";
 import { codeOf, makeFirm } from "./helpers.js";
 
@@ -46,6 +46,7 @@ describe.skipIf(process.env.INTEGRATION !== "1")("track stock (Postgres)", () =>
     const bill = await sell(5);
     expect(await stock()).toBe(0);
     expect(await moves(bill.id)).toHaveLength(0);
+    expect((await getSale(f.businessId, bill.id)).stockMoved).toBe(false);
     await undoSale(bill.id);
     expect(await stock()).toBe(0);
     expect(await moves(bill.id)).toHaveLength(0);
@@ -68,6 +69,7 @@ describe.skipIf(process.env.INTEGRATION !== "1")("track stock (Postgres)", () =>
 
   it("saved ON, cancelled OFF: the sale's pieces come back", async () => {
     const bill = await sell(2); // 3 -> 1
+    expect((await getSale(f.businessId, bill.id)).stockMoved).toBe(true);
     await track(false);
     await undoSale(bill.id);
     expect(await stock()).toBe(3);

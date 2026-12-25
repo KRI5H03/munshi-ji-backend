@@ -666,7 +666,8 @@ records who and why. If any item now has less stock than this bill added
 
 With **Track stock** OFF it is never refused for stock: it takes back what is
 left, stops at 0, and writes `stockShortfall` in the audit log. A bill (sale or
-purchase) saved while OFF moved no stock, so cancelling it changes none.
+purchase) saved while OFF moved no stock, so cancelling it changes none;
+`GET /sales/:id` and `GET /purchases/:id` say so with `stockMoved: false`.
 
 → `200 { "invoice": Invoice }`
 

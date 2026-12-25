@@ -24,7 +24,7 @@ import {
 } from "../db/schema/index.js";
 import { nextSerial, type Tx } from "./counter.service.js";
 import { assertNotBeforeOpening } from "./opening.service.js";
-import { returnStock } from "./stock-return.js";
+import { billMovedStock, returnStock } from "./stock-return.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
@@ -377,6 +377,7 @@ export type InvoiceDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof invoiceLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
+  stockMoved: boolean; // false when it was saved with stock tracking off
 };
 
 export async function getSale(
@@ -429,7 +430,7 @@ export async function getInvoiceDoc(
       ),
     )
     .orderBy(asc(invoiceTaxSummary.hsnCode));
-  return { invoice, lines, taxSummary };
+  return { invoice, lines, taxSummary, stockMoved: await billMovedStock(businessId, invoiceId) };
 }
 
 /** Bills list: search (customer name or bill no.) and sort run over every bill; one page comes back. */

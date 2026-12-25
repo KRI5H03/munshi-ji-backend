@@ -1,6 +1,7 @@
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { items, stockMovements } from "../db/schema/index.js";
 import { undoMovements, type Moved, type Shortfall } from "../core/stockReturn.js";
+import { db } from "../db/connection.js";
 import type { Tx } from "./counter.service.js";
 import { lockItemsInOrder } from "./stock-lock.js";
 
@@ -17,6 +18,16 @@ export async function movementsOfBill(tx: Tx, businessId: string, invoiceId: str
       ),
     )
     .orderBy(asc(stockMovements.createdAt), asc(stockMovements.id));
+}
+
+/** Whether this bill ever changed stock, so screens say "stock goes back" only when it is true. */
+export async function billMovedStock(businessId: string, invoiceId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: stockMovements.id })
+    .from(stockMovements)
+    .where(and(eq(stockMovements.businessId, businessId), eq(stockMovements.invoiceId, invoiceId)))
+    .limit(1);
+  return row !== undefined;
 }
 
 /**
