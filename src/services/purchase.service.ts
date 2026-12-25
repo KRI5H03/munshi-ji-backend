@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { likePattern, type ListQuery } from "../core/paging.js";
 import {
   auditLogs,
@@ -31,7 +31,7 @@ import { getFinancialYear } from "../core/fy.js";
 import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
-import { lockItemsInOrder } from "./stock-lock.js";
+import { returnStock } from "./stock-return.js";
 import {
   activePurchasePayment,
   assertNotFuture,
@@ -365,13 +365,9 @@ export async function createPurchase(
             ...r,
           })),
         );
-      await moveStockForPurchase(
-        tx,
-        businessId,
-        invoice.id,
-        userId,
-        stockLines(rows),
-      );
+      if (business.trackStock) {
+        await moveStockForPurchase(tx, businessId, invoice.id, userId, stockLines(rows));
+      }
       await writePurchaseLedgerAndAudit(tx, {
         businessId,
         userId,
@@ -525,6 +521,8 @@ export async function cancelPurchase(
   if (!UUID_PATTERN.test(invoiceId)) {
     throw new AppError(400, "INVALID_ID", "Invalid invoice id.");
   }
+  // Read before the transaction: inside it, this would need a second connection.
+  const { trackStock } = await getBusiness(businessId);
   return db.transaction(async (tx) => {
     const [invoice] = await tx
       .select()
@@ -555,44 +553,15 @@ export async function cancelPurchase(
         `Bill ${invoice.supplierInvoiceNo} is paid. Cancel its payment first.`,
       );
     }
-    // Only item lines moved stock; raw-material lines have nothing to undo.
-    const lines = stockLines(
-      await tx
-        .select({ itemId: purchaseLines.itemId, qtyMilli: purchaseLines.qtyMilli })
-        .from(purchaseLines)
-        .where(
-          and(
-            eq(purchaseLines.invoiceId, invoiceId),
-            eq(purchaseLines.businessId, businessId),
-            isNotNull(purchaseLines.itemId),
-          ),
-        ),
-    );
-    const needed = qtyByItem(lines);
-    if (needed.size > 0) {
-      // Lock the items (deleted ones too: their stock still counts).
-      const rows = await lockItemsInOrder(tx, businessId, [...needed.keys()]);
-      assertCanRemove(needed, new Map(rows.map((r) => [r.id, r])));
-    }
-
-    // All checks passed: now write.
-    for (const line of lines) {
-      await tx.insert(stockMovements).values({
-        businessId,
-        itemId: line.itemId,
-        invoiceId,
-        qtyChange: -line.qty,
-        reason: "cancel",
-        createdBy: userId,
-      });
-      await tx
-        .update(items)
-        .set({
-          stockQty: sql`${items.stockQty} - ${line.qty}`,
-          updatedAt: new Date(),
-        })
-        .where(and(eq(items.id, line.itemId), eq(items.businessId, businessId)));
-    }
+    // Stock ON: refuse when some of the pieces are already sold. Stock OFF: take back what is
+    // left, stop at 0, and write the shortfall in the audit log.
+    const stockShortfall = await returnStock(tx, { businessId, userId, invoiceId }, (moved, locked) => {
+      if (!trackStock) return;
+      assertCanRemove(
+        qtyByItem(moved.map((m) => ({ itemId: m.itemId, qty: m.qtyChange }))),
+        new Map(locked.map((r) => [r.id, r])),
+      );
+    });
     if (invoice.grandTotal > 0) {
       await tx.insert(ledgerEntries).values({
         businessId,
@@ -625,7 +594,11 @@ export async function cancelPurchase(
       recordId: invoiceId,
       action: "cancel",
       oldData: { status: "active" },
-      newData: { status: "cancelled", reason: input.reason },
+      newData: {
+        status: "cancelled",
+        reason: input.reason,
+        ...(stockShortfall.length > 0 ? { stockShortfall } : {}),
+      },
     });
     return row;
   });

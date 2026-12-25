@@ -42,6 +42,7 @@ export async function updateBusiness(
       ifsc: input.ifsc ?? existing.ifsc,
       bankBranch: input.bankBranch ?? existing.bankBranch,
       termsText: input.termsText ?? existing.termsText,
+      trackStock: input.trackStock ?? existing.trackStock,
       updatedAt: new Date(),
     })
     .where(eq(businesses.id, businessId))

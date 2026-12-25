@@ -25,6 +25,7 @@ export const updateBusinessSchema = z
       .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Invalid IFSC"),
     bankBranch: z.string().trim().max(100),
     termsText: z.string().trim().max(2000),
+    trackStock: z.boolean(),
   })
   .partial()
   .refine((d) => Object.keys(d).length > 0, { message: "Nothing to update." });

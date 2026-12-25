@@ -2,6 +2,7 @@ import { and, count, eq, ilike, isNull, or, asc, sql } from "drizzle-orm";
 import { likePattern, type Page, type Paging } from "../core/paging.js";
 import { db } from "../db/connection.js";
 import { auditLogs, items, stockMovements } from "../db/schema/index.js";
+import { getBusiness } from "./business.service.js";
 import { AppError } from "../utils/AppError.js";
 import type {
   AdjustStockInput,
@@ -134,6 +135,9 @@ export async function adjustStock(
 ): Promise<typeof items.$inferSelect> {
   if (!UUID_PATTERN.test(itemId)) {
     throw new AppError(400, "INVALID_ID", "Invalid item id.");
+  }
+  if (!(await getBusiness(businessId)).trackStock) {
+    throw new AppError(409, "STOCK_OFF", "Track stock is off for this firm. Turn it on in Firm settings.");
   }
   return db.transaction(async (tx) => {
     const [item] = await tx
