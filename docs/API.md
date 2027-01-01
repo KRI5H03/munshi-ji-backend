@@ -49,7 +49,7 @@ Bad values: `400 INVALID_PAGING`, `400 INVALID_SORT`, `400 SEARCH_TOO_LONG`.
 | `Authorization: Bearer <token>` | every route except register / login |
 | `X-Business-Id: <business uuid>` | every route marked **Firm** below |
 
-The token comes from login/register and lasts **7 days**. It identifies the
+The token comes from login/register and lasts **7 days**, or until the password is changed. It identifies the
 **user** only; the firm is picked per request with `X-Business-Id`.
 
 ### Error shape (every error)
@@ -65,6 +65,7 @@ The token comes from login/register and lasts **7 days**. It identifies the
 | 400 | `BUSINESS_REQUIRED` | `X-Business-Id` missing or not a UUID | go to firm picker |
 | 403 | `FORBIDDEN` | not your firm, or staff doing an owner-only action | show `message` |
 | 404 | `*_NOT_FOUND` / `NOT_FOUND` | record or route does not exist | show `message` |
+| 429 | `TOO_MANY_TRIES` | too many wrong "current password" tries | show `message` |
 | 409 | `ALREADY_EXISTS` | duplicate (email, GSTIN, design no.) | show "already exists" |
 | 409 | `INSUFFICIENT_STOCK` | not enough stock for a bill or a stock removal | show `message` |
 | 409 | `ALREADY_CANCELLED` | bill was cancelled before | show `message` |
@@ -139,6 +140,19 @@ firm picker. Store the chosen `id` and send it as `X-Business-Id`.
 
 Errors: `401 INVALID_CREDENTIALS` "Email or password is wrong." (same for
 unknown email and wrong password, on purpose).
+
+### `POST /api/auth/change-password` — Auth
+| Field | Rule |
+|---|---|
+| `currentPassword` | the password now |
+| `newPassword` | 8–72, the same rule as register |
+
+→ `200 { "token": "jwt" }`. Store this token: every older token of the user
+stops working at once (other devices get `401` and go to login).
+
+Errors: `400 WRONG_PASSWORD` (with the tries left), `429 TOO_MANY_TRIES` (5 wrong
+tries in a row, then a 15-minute wait, even for the right password),
+`400 VALIDATION_FAILED`. Passwords are never logged or returned.
 
 ### `GET /api/auth/me` — Auth
 → `200 { "userId": "uuid" }` · use it on app start to check the token.

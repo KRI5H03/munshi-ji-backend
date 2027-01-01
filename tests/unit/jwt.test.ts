@@ -7,19 +7,23 @@ const USER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
 describe("signToken", () => {
   it("produces a 3-part token", () => {
-    expect(signToken(USER_ID).split(".")).toHaveLength(3);
+    expect(signToken(USER_ID, 0).split(".")).toHaveLength(3);
   });
   it("rejects a non-UUID userId", () => {
-    expect(() => signToken("abc")).toThrow();
+    expect(() => signToken("abc", 0)).toThrow();
   });
 });
 
 describe("verifyToken", () => {
-  it("round trip returns the same user id", () => {
-    expect(verifyToken(signToken(USER_ID))).toBe(USER_ID);
+  it("round trip returns the same user id and version", () => {
+    expect(verifyToken(signToken(USER_ID, 3))).toEqual({ userId: USER_ID, version: 3 });
+  });
+  it("a token from before versions existed counts as version 0", () => {
+    const old = jwt.sign({ sub: USER_ID }, env.JWT_SECRET, { algorithm: "HS256" });
+    expect(verifyToken(old)).toEqual({ userId: USER_ID, version: 0 });
   });
   it("rejects a forged payload", () => {
-    const [h, , s] = signToken(USER_ID).split(".");
+    const [h, , s] = signToken(USER_ID, 0).split(".");
     const fakePayload = Buffer.from(
       JSON.stringify({ sub: "00000000-0000-0000-0000-000000000000" }),
     ).toString("base64url");
