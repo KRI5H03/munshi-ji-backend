@@ -72,9 +72,9 @@ async function figuresByMonth(tx: Tx, businessId: string): Promise<Map<string, M
 }
 
 /** GET /summary/years */
-export async function listYears(businessId: string) {
+export async function listYears(businessId: string, today = todayInIndia()) {
   return snapshot(async (tx) => {
-    const years = yearRows(await figuresByMonth(tx, businessId));
+    const years = yearRows(await figuresByMonth(tx, businessId), await getGstOpening(businessId, tx), today.slice(0, 7));
     return { years, total: addFigures(years) };
   });
 }

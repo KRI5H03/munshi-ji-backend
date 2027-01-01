@@ -6,7 +6,7 @@ import { setGstOpening } from "../../src/services/gst-opening.service.js";
 import { cancelPayment, receivePayment } from "../../src/services/payment.service.js";
 import { cancelPurchase, createPurchase } from "../../src/services/purchase.service.js";
 import { cancelSale, createSale } from "../../src/services/sale.service.js";
-import { getYear } from "../../src/services/summary.service.js";
+import { getYear, listYears } from "../../src/services/summary.service.js";
 import { createPurchaseSchema, createSaleSchema } from "../../src/validators/invoice.validator.js";
 import { receivePaymentSchema } from "../../src/validators/payment.validator.js";
 import { makeFirm } from "./helpers.js";
@@ -69,10 +69,12 @@ describe.skipIf(process.env.INTEGRATION !== "1")("business summary (Postgres)", 
   });
 
   it("years: newest first, 31 March and 1 April in different years, cancelled left out", async () => {
-    const { years, total } = await get("/years");
-    expect(years.map((y: { fy: string }) => y.fy)).toEqual(["2026-27", "2025-26"]);
+    const { years, total } = await listYears(f.businessId, "2026-12-15");
+    expect(years.map((y) => y.fy)).toEqual(["2026-27", "2025-26"]);
     expect(years[1]).toEqual({ fy: "2025-26", sales: 105_000, purchases: 0, received: 0, paid: 0, gstCollected: 5_000, gstPaid: 0 });
-    expect(total.sales).toBe(years[0].sales + years[1].sales);
+    expect(total.sales).toBe(years[0]!.sales + years[1]!.sales);
+    // 1 April 2027, no bill yet: the new year is there, for the credit carried into it.
+    expect((await listYears(f.businessId, "2027-04-01")).years.map((y) => y.fy)).toEqual(["2027-28", "2026-27", "2025-26"]);
   });
 
   it("April by hand", async () => {
@@ -86,7 +88,7 @@ describe.skipIf(process.env.INTEGRATION !== "1")("business summary (Postgres)", 
   it("months add up to the quarters, the year, the years list, and the bills themselves", async () => {
     const y = await get("/years/2026-27");
     const { years } = await get("/years");
-    const { fy: _fy, ...listed } = years[0];
+    const { fy: _fy, ...listed } = years.find((x: { fy: string }) => x.fy === "2026-27");
     expect(y.total).toEqual(listed);
     for (const k of Object.keys(y.total)) {
       expect(add(y.months, k), k).toBe(y.total[k]);

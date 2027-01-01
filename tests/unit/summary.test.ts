@@ -48,7 +48,14 @@ describe("totals", () => {
     return { ...noFigures(), received };
   }
   it("31 March and 1 April fall in different years; newest year first", () => {
-    expect(yearRows(data).map((y) => [y.fy, y.sales, y.received])).toEqual([["2027-28", 0, 50], ["2026-27", 110, 0], ["2025-26", 1, 0]]);
+    expect(yearRows(data, null, "2027-04").map((y) => [y.fy, y.sales, y.received])).toEqual([["2027-28", 0, 50], ["2026-27", 110, 0], ["2025-26", 1, 0]]);
+  });
+  it("a year with only carried credit is listed: this year, and the opening credit's year", () => {
+    const fys = (d: Map<string, MonthFigures>, opening: string | null, now: string) => yearRows(d, opening === null ? null : { month: opening }, now).map((y) => y.fy);
+    const march = new Map([["2027-03", month({ sales: 5 })]]);
+    expect(fys(march, null, "2027-04")).toEqual(["2027-28", "2026-27"]);
+    expect(fys(new Map(), "2026-02", "2026-06")).toEqual(["2026-27", "2025-26"]);
+    expect(fys(new Map(), null, "2026-06")).toEqual([]);
   });
   it("12 months, 4 quarters and the total agree", () => {
     const t = yearTable(data, "2026-27");

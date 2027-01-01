@@ -899,6 +899,8 @@ to March. Staff get `403 FORBIDDEN`.
 
 ### `GET /api/summary/years` — Owner
 → `200 { "years": [{ "fy": "2026-27", ...Figures }], "total": Figures }`, newest first.
+Years with a bill or payment; once there is a bill or an opening credit, also this year
+and the opening credit's year, because credit carried into them shows there.
 
 ### `GET /api/summary/years/:fy` — Owner
 ```json

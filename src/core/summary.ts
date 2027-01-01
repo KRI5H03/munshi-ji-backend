@@ -68,9 +68,14 @@ export function parsePeriod(fy: string, raw: unknown): Period {
   return { fy, period: raw as string, from: `${months[0]}-01`, to: monthRange(`${months.at(-1)}-01`).to, months };
 }
 
-/** The financial years that have anything in them, newest first. */
-export function yearRows(byMonth: Map<string, MonthFigures>): (Figures & { fy: string })[] {
-  const years = [...new Set([...byMonth.keys()].map(fyOfMonth))].sort().reverse();
+/**
+ * The financial years that have anything in them, newest first. Once GST to pay has begun, also the year of
+ * the opening credit and this year: credit carried into them shows there before their first bill.
+ */
+export function yearRows(byMonth: Map<string, MonthFigures>, opening: { month: string } | null, thisMonth: string): (Figures & { fy: string })[] {
+  const begun = opening !== null || [...byMonth.values()].some((f) => f.bills > 0);
+  const months = [...byMonth.keys(), ...(opening ? [opening.month] : []), ...(begun ? [thisMonth] : [])];
+  const years = [...new Set(months.map(fyOfMonth))].sort().reverse();
   return years.map((fy) => ({ fy, ...addFigures(fyMonths(fy).flatMap((m) => byMonth.get(m) ?? []).map(figuresOf)) }));
 }
 
