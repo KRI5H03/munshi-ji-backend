@@ -412,7 +412,13 @@ Errors:
 | `400 INSUFFICIENT_STOCK` | "Only 40 left of BC-101." |
 | `400 INVALID_ID` / `404 CONTACT_NOT_FOUND` | bad contact |
 
+| `409 BILL_ALREADY_SAVED` | this `saveKey` already saved a bill, and the details sent now are different |
+
 A failed bill does **not** use up a bill number.
+
+**One form, one bill.** Send `saveKey`, a UUID made once per bill form. The same
+form sent again (a key pressed twice, a reply that got lost) gives back the bill
+already saved, and saves nothing new.
 
 ```ts
 type Invoice = {
@@ -469,6 +475,13 @@ Different state → `igst` only.
 ### `GET /api/sales/day?date=YYYY-MM-DD` — Firm
 Bills today / Sales today: active sale bills on that date, over every bill.
 → `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE` (not YYYY-MM-DD, or not a real day like 2026-02-30).
+
+### `GET /api/sales/last-rates?customerId=&itemIds=a,b` — Firm
+What this customer last paid for each item (1 to 50 ids): the newest **active**
+sale bill with the item, by bill date, then by time saved. If the item is on that
+bill twice, the lower line counts. An item never bought is left out.
+→ `200 { "rates": [{ "itemId": "uuid", "rate": 85000, "date": "2026-12-10" }] }`.
+Error: `400 INVALID_ID`.
 
 ### `GET /api/sales/:id` — Firm
 Everything needed to show or print one bill.

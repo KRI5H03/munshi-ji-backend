@@ -26,6 +26,7 @@ export const createSaleSchema = z.object({
   transport: z.string().trim().max(100).optional(),
   vehicleNo: z.string().trim().toUpperCase().max(20).optional(),
   station: z.string().trim().max(100).optional(),
+  saveKey: uuid("save key").optional(),
 });
 
 export type CreateSaleInput = z.infer<typeof createSaleSchema>;

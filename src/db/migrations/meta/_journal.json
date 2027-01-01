@@ -50,6 +50,13 @@
       "when": 1798804166054,
       "tag": "0006_remove_aadhaar",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798807136952,
+      "tag": "0007_fast_billing",
+      "breakpoints": true
     }
   ]
 }

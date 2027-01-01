@@ -181,6 +181,7 @@ export function buildInvoiceValues(a: InvoiceArgs): InvoiceInsert {
     igst: a.totals.igst,
     roundOff: a.totals.roundOff,
     grandTotal: a.totals.grandTotal,
+    saveKey: a.input.saveKey ?? null,
     createdBy: a.userId,
   };
 }
@@ -295,11 +296,52 @@ export async function writeLedgerAndAudit(
   });
 }
 
-export async function createSale(
-  businessId: string,
-  userId: string,
-  input: CreateSaleInput,
-): Promise<typeof invoices.$inferSelect> {
+type InvoiceRow = typeof invoices.$inferSelect;
+
+/** The bill already saved from this form, if there is one. Refused when the form was changed since. */
+async function savedBefore(businessId: string, input: CreateSaleInput): Promise<InvoiceRow | null> {
+  if (!input.saveKey) return null;
+  const [bill] = await db
+    .select()
+    .from(invoices)
+    .where(and(eq(invoices.businessId, businessId), eq(invoices.saveKey, input.saveKey)))
+    .limit(1);
+  if (!bill) return null;
+  const lines = await db
+    .select({ itemId: invoiceLines.itemId, qty: invoiceLines.qty, rate: invoiceLines.rate })
+    .from(invoiceLines)
+    .where(and(eq(invoiceLines.businessId, businessId), eq(invoiceLines.invoiceId, bill.id)))
+    .orderBy(asc(invoiceLines.lineNo));
+  const facts = (date: string, party: string, rows: typeof lines, discounts: number[]) =>
+    JSON.stringify([date, party.toLowerCase(), rows.map((l) => [l.itemId.toLowerCase(), l.qty, l.rate]), discounts]);
+  const same =
+    facts(bill.date, bill.billedToContactId, lines, bill.discounts.map((d) => d.percentMilli)) ===
+    facts(input.date, input.billedToContactId, input.lines, input.discounts);
+  if (!same) {
+    throw new AppError(
+      409,
+      "BILL_ALREADY_SAVED",
+      `This bill was already saved as ${bill.invoiceNo}, before your last changes. Open it from Bills to check it.`,
+    );
+  }
+  return bill;
+}
+
+/** Saves a bill. Sent twice with the same saveKey (two key presses, a lost reply), it is saved once. */
+export async function createSale(businessId: string, userId: string, input: CreateSaleInput): Promise<InvoiceRow> {
+  const before = await savedBefore(businessId, input);
+  if (before) return before;
+  try {
+    return await insertSale(businessId, userId, input);
+  } catch (error) {
+    // The other copy may have been saved a moment ago: it took the key, or the last of the stock.
+    const other = await savedBefore(businessId, input);
+    if (other) return other;
+    throw error;
+  }
+}
+
+async function insertSale(businessId: string, userId: string, input: CreateSaleInput): Promise<InvoiceRow> {
   const { business, billedTo, shippedTo } = await loadParties(
     businessId,
     input.billedToContactId,
@@ -480,6 +522,31 @@ export async function salesOnDay(businessId: string, date: string): Promise<{ co
       ),
     );
   return { count: row?.n ?? 0, total: Number(row?.total ?? 0) };
+}
+
+export type LastRate = { itemId: string; rate: number; date: string };
+
+/**
+ * What this customer last paid for each item: the newest active sale bill with the item, by date,
+ * then by time saved. Twice on that bill: the lower line. Never bought: the item is left out.
+ */
+export async function lastRates(businessId: string, customerId: string, itemIds: string[]): Promise<LastRate[]> {
+  if (itemIds.length === 0) return [];
+  return db
+    .selectDistinctOn([invoiceLines.itemId], { itemId: invoiceLines.itemId, rate: invoiceLines.rate, date: invoices.date })
+    .from(invoiceLines)
+    .innerJoin(invoices, eq(invoices.id, invoiceLines.invoiceId))
+    .where(
+      and(
+        eq(invoiceLines.businessId, businessId),
+        eq(invoices.businessId, businessId),
+        eq(invoices.docType, "sale"),
+        eq(invoices.status, "active"),
+        eq(invoices.billedToContactId, customerId),
+        inArray(invoiceLines.itemId, itemIds),
+      ),
+    )
+    .orderBy(invoiceLines.itemId, desc(invoices.date), desc(invoices.createdAt), desc(invoices.serial), desc(invoiceLines.lineNo));
 }
 
 export async function cancelSale(
