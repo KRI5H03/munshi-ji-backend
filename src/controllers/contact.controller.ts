@@ -1,6 +1,6 @@
 import { duesFor, getAccountPage } from "../services/account.service.js";
 import type { Request, Response } from "express";
-import { parseOrder, parsePaging, parseSearch } from "../core/paging.js";
+import { parseContactSort, parseOrder, parsePaging, parseSearch } from "../core/paging.js";
 import { setOpening } from "../services/opening.service.js";
 import { parseRange } from "../core/statement.js";
 import { todayInIndia } from "../core/payments.js";
@@ -20,7 +20,7 @@ export async function createContactController(req: Request, res: Response) {
   res.status(201).json(contact);
 }
 
-// GET /contacts?q=&type=all|customers|suppliers&page=&pageSize=&withDues=1
+// GET /contacts?q=&type=all|customers|suppliers&sort=name|bills|owes_us|we_owe&page=&pageSize=&withDues=1
 export async function listContactsController(
   req: Request,
   res: Response,
@@ -32,7 +32,7 @@ export async function listContactsController(
   if (type !== "all" && type !== "customers" && type !== "suppliers") {
     throw new AppError(400, "INVALID_FILTER", "type must be all, customers or suppliers.");
   }
-  const p = await listContacts(req.businessId, parseSearch(req.query.q ?? req.query.search), parsePaging(req.query), type);
+  const p = await listContacts(req.businessId, parseSearch(req.query.q ?? req.query.search), parsePaging(req.query), type, parseContactSort(req.query.sort));
   const meta = { page: p.page, pageSize: p.pageSize, total: p.total };
 
   // ?withDues=1 (Customers list): add what each party on this page owes, calculated now

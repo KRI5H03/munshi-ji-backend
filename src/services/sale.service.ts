@@ -28,6 +28,7 @@ import { billMovedStock, returnStock } from "./stock-return.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
+import { assertSide, lockPartyForBill } from "./party-side.service.js";
 import type {
   CancelSaleInput,
   CreateSaleInput,
@@ -137,15 +138,7 @@ export async function loadParties(
 }> {
   const business = await getBusiness(businessId);
   const billedTo = await getContact(businessId, billedToId);
-  if (!(
-    billedTo.contactType === "customer" || billedTo.contactType === "both"
-  )) {
-    throw new AppError(
-      400,
-      "NOT_A_CUSTOMER",
-      `${billedTo.name} is a supplier, not a customer.`,
-    );
-  }
+  assertSide(billedTo, "customer");
   const shippedTo = shippedToId
     ? await getContact(businessId, shippedToId)
     : null;
@@ -165,7 +158,6 @@ export function buildInvoiceValues(a: InvoiceArgs): InvoiceInsert {
     billedToAddress: a.billedTo.address,
     billedToGstin: a.billedTo.gstin,
     billedToPan: a.billedTo.pan,
-    billedToAadhaarEncrypted: a.billedTo.aadhaarEncrypted,
     billedToPhone: a.billedTo.phone,
     billedToStateCode: a.billedTo.stateCode,
     shippedToContactId: a.shippedTo?.id ?? null,
@@ -173,7 +165,6 @@ export function buildInvoiceValues(a: InvoiceArgs): InvoiceInsert {
     shippedToAddress: a.shippedTo?.address ?? null,
     shippedToGstin: a.shippedTo?.gstin ?? null,
     shippedToPan: a.shippedTo?.pan ?? null,
-    shippedToAadhaarEncrypted: a.shippedTo?.aadhaarEncrypted ?? null,
     shippedToPhone: a.shippedTo?.phone ?? null,
     shippedToStateCode: a.shippedTo?.stateCode ?? null,
     placeOfSupply: a.billedTo.stateCode,
@@ -318,6 +309,7 @@ export async function createSale(
   const fy = getFinancialYear(input.date);
   const built = buildLines(input.lines, input.discounts, input.date);
   return db.transaction(async (tx) => {
+    await lockPartyForBill(tx, businessId, billedTo.id, "customer");
     const itemMap = await loadItemsForSale(
       tx,
       businessId,
@@ -449,6 +441,7 @@ export async function listSales(businessId: string, q: ListQuery): Promise<Page<
         id: invoices.id,
         invoiceNo: invoices.invoiceNo,
         date: invoices.date,
+        billedToContactId: invoices.billedToContactId,
         billedToName: invoices.billedToName,
         grandTotal: invoices.grandTotal,
         status: invoices.status,
@@ -467,6 +460,7 @@ export type SaleListRow = {
   id: string;
   invoiceNo: string | null;
   date: string;
+  billedToContactId: string;
   billedToName: string;
   grandTotal: number;
   status: "active" | "cancelled";

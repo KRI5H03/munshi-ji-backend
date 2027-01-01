@@ -20,6 +20,11 @@ app.get("/health", (req: Request, res: Response) => {
   });
 });
 
+// Bills, parties and money are never kept by a browser or a proxy, not even to compare later.
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 app.use("/api", routes);
 
 app.use((req, res) => {

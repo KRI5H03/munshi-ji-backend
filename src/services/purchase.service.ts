@@ -17,6 +17,7 @@ import type { Tx } from "./counter.service.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
+import { assertSide, lockPartyForBill } from "./party-side.service.js";
 import type {
   CancelPurchaseInput,
   CreatePurchaseInput,
@@ -29,6 +30,7 @@ import {
   type BuiltPurchaseLines,
 } from "../core/purchase.js";
 import { getFinancialYear } from "../core/fy.js";
+import { purchaseState } from "../core/payments.js";
 import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
@@ -49,24 +51,13 @@ type PurchaseLineRow = Omit<
   "businessId" | "invoiceId" | "itemId"
 > & { itemId: string | null };
 
-// Party must be able to sell to us.
-export function assertSupplier(contact: ContactRow): void {
-  if (!(contact.contactType === "supplier" || contact.contactType === "both")) {
-    throw new AppError(
-      400,
-      "NOT_A_SUPPLIER",
-      `${contact.name} is a customer, not a supplier.`,
-    );
-  }
-}
-
 export async function loadSupplier(
   businessId: string,
   supplierId: string,
 ): Promise<{ business: BusinessRow; supplier: ContactRow }> {
   const business = await getBusiness(businessId);
   const supplier = await getContact(businessId, supplierId);
-  assertSupplier(supplier);
+  assertSide(supplier, "supplier");
   return { business, supplier };
 }
 
@@ -129,7 +120,6 @@ export function buildPurchaseValues(a: PurchaseValuesArgs): InvoiceInsert {
     billedToAddress: a.supplier.address,
     billedToGstin: a.supplier.gstin,
     billedToPan: a.supplier.pan,
-    billedToAadhaarEncrypted: a.supplier.aadhaarEncrypted,
     billedToPhone: a.supplier.phone,
     billedToStateCode: a.supplier.stateCode,
     placeOfSupply: a.business.stateCode, // goods arrive at our firm
@@ -320,6 +310,7 @@ export async function createPurchase(
   if (input.paid) assertNotFuture(input.date);
   try {
     return await db.transaction(async (tx) => {
+      await lockPartyForBill(tx, businessId, supplier.id, "supplier");
       await assertNotDuplicate(tx, businessId, supplier, input.supplierInvoiceNo);
       const itemIds = input.lines.flatMap((l) =>
         l.kind === "item" ? [l.itemId] : [],
@@ -460,8 +451,10 @@ export async function getPurchase(
   return { invoice, lines, taxSummary, payment: payment ?? null, stockMoved: await billMovedStock(businessId, invoiceId) };
 }
 
-// search = supplier name or supplier bill no. Newest first, max 100.
-/** Purchases list: search (supplier name or supplier bill no.) and sort run over every purchase. */
+/**
+ * Purchases list: search (supplier name or supplier bill no.) and sort run over every purchase.
+ * `state` is paid, unpaid or cancelled, by the same rule as the party page.
+ */
 export async function listPurchases(businessId: string, q: ListQuery) {
   const where = and(
     eq(invoices.businessId, businessId),
@@ -477,18 +470,27 @@ export async function listPurchases(businessId: string, q: ListQuery) {
         id: invoices.id,
         supplierInvoiceNo: invoices.supplierInvoiceNo,
         date: invoices.date,
+        billedToContactId: invoices.billedToContactId,
         billedToName: invoices.billedToName,
         grandTotal: invoices.grandTotal,
         status: invoices.status,
+        paymentId: payments.id,
       })
       .from(invoices)
+      // At most one row: a purchase can have only one active payment (unique index).
+      .leftJoin(payments, and(eq(payments.invoiceId, invoices.id), eq(payments.direction, "paid"), eq(payments.status, "active")))
       .where(where)
       .orderBy(dir(invoices.date), dir(invoices.createdAt), dir(invoices.id))
       .limit(q.paging.pageSize)
       .offset(q.paging.offset),
     db.select({ n: count() }).from(invoices).where(where),
   ]);
-  return { rows, page: q.paging.page, pageSize: q.paging.pageSize, total: counted?.n ?? 0 };
+  return {
+    rows: rows.map(({ paymentId, ...r }) => ({ ...r, state: purchaseState(r.status === "cancelled", r.grandTotal, paymentId !== null) })),
+    page: q.paging.page,
+    pageSize: q.paging.pageSize,
+    total: counted?.n ?? 0,
+  };
 }
 
 // Total qty per item (an item may appear on several lines).

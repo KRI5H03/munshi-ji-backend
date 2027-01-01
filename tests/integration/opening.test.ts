@@ -91,7 +91,7 @@ describe.skipIf(process.env.INTEGRATION !== "1")("opening balance (Postgres)", (
     expect([a.asCustomer!.owed, a.asSupplier!.owed, a.asSupplier!.oldestUnpaidDate]).toEqual([100_000, 70_000, "2026-10-02"]);
     expect(await codeOf(open(1, "2026-10-01", "supplier", f.customerId))).toBe("NOT_A_SUPPLIER");
     expect(await codeOf(open(1, "2099-01-01"))).toBe("FUTURE_DATE");
-    expect(await codeOf(updateContact(f.businessId, f.bothId, { contactType: "customer" }))).toBe("HAS_OPENING");
+    expect(await codeOf(updateContact(f.businessId, f.bothId, { contactType: "customer" }))).toBe("PARTY_TYPE_IN_USE");
   });
 
   describe("paying a supplier's opening balance", () => {

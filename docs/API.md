@@ -229,7 +229,6 @@ type Contact = {
   address: string | null;
   stateCode: string;        // "09"
   gstin: string | null; pan: string | null;
-  aadhaarEncrypted: string | null;
   phone: string | null;
   deletedAt: string | null; createdAt: string; updatedAt: string;
 };
@@ -245,7 +244,6 @@ type Contact = {
 | `gstin` | one of these two | valid GSTIN (uppercased) |
 | `stateCode` | one of these two | 2 digits |
 | `pan` | no | valid PAN |
-| `aadhaar` | no | 12 digits |
 | `phone` | no | 10 digits |
 
 If `gstin` is given, the state code is taken from it. If both are given they
@@ -258,15 +256,20 @@ Errors: `400 VALIDATION_FAILED` ("Give either a GSTIN or a state code."),
 `400 STATE_MISMATCH`, `400 INVALID_STATE`, `409 ALREADY_EXISTS` (same GSTIN
 already saved in this firm).
 
-### `GET /api/contacts?q=&type=all|customers|suppliers&page=&pageSize=` — Firm
+### `GET /api/contacts?q=&type=all|customers|suppliers&sort=&page=&pageSize=` — Firm
 `q` (optional, ≤ 100) matches **name or city**, case-insensitive.
 `type`: `customers` = customer + both, `suppliers` = supplier + both.
-Sorted A–Z by name, paged, deleted contacts hidden.
+Paged, deleted contacts hidden.
+`sort` (over every party, not one page; ties go A–Z):
+`name` (default), `bills` (most active bills dated this month, India time),
+`owes_us` (owes us most), `we_owe` (we owe most). For `bills`, `type=customers`
+counts sale bills, `suppliers` counts purchases, `all` counts both, and each row
+also has `billsThisMonth`.
 
 → `200 { "contacts": Contact[], "page": 1, "pageSize": 50, "total": 120 }`
 (empty list = `[]`, not an error)
 
-Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_PAGING`.
+Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_SORT`, `400 INVALID_PAGING`.
 
 ### `GET /api/contacts/:id` — Firm
 → `200 { "contact": Contact, "usage": { "saleBills": 12, "purchaseBills": 0,
@@ -284,6 +287,11 @@ they are. (A field cannot be cleared back to empty yet.)
 
 Errors: as GET, plus `400 VALIDATION_FAILED`, `400 STATE_MISMATCH`,
 `400 INVALID_STATE`, `409 ALREADY_EXISTS`.
+
+`409 PARTY_TYPE_IN_USE`: the new type would hide a side that still has active
+bills, payments or an opening balance. Show `message` ("Can't change RAMU to
+Customer: it still has 2 purchase bills as a supplier, which would be hidden.
+Choose Both instead."). Cancelled bills and payments do not count.
 
 ### `DELETE /api/contacts/:id` — Firm
 Soft delete — old bills keep their copy of the details. Refused while the
@@ -418,12 +426,12 @@ type Invoice = {
   // billed-to snapshot (copied at billing time; never changes later)
   billedToContactId: string; billedToName: string; billedToAddress: string | null;
   billedToGstin: string | null; billedToPan: string | null;
-  billedToAadhaarEncrypted: string | null; billedToPhone: string | null;
+  billedToPhone: string | null;
   billedToStateCode: string;
   // shipped-to snapshot (all null if not sent)
   shippedToContactId: string | null; shippedToName: string | null;
   shippedToAddress: string | null; shippedToGstin: string | null;
-  shippedToPan: string | null; shippedToAadhaarEncrypted: string | null;
+  shippedToPan: string | null;
   shippedToPhone: string | null; shippedToStateCode: string | null;
   placeOfSupply: string; reverseCharge: boolean;
   grRrNo: string | null; transport: string | null;
@@ -451,7 +459,8 @@ Different state → `igst` only.
 {
   "sales": [
     { "id": "uuid", "invoiceNo": "2/2026-27", "date": "2026-11-16",
-      "billedToName": "VISHAL GARMENTS", "grandTotal": 89300, "status": "active" }
+      "billedToContactId": "uuid", "billedToName": "VISHAL GARMENTS",
+      "grandTotal": 89300, "status": "active" }
   ],
   "page": 1, "pageSize": 50, "total": 5653
 }
@@ -623,13 +632,15 @@ bill with that number was cancelled.
 ### `GET /api/purchases?q=&sort=newest|oldest&page=&pageSize=` — Firm
 `q` (≤ 100) matches **supplier name or supplier bill no.**
 Newest first by default, paged.
+`state`: `paid` (has an active payment, or is ₹0), `unpaid` or `cancelled`.
 
 → `200`
 ```json
 {
   "purchases": [
     { "id": "uuid", "supplierInvoiceNo": "SV-1", "date": "2026-11-16",
-      "billedToName": "SURAT FABRICS", "grandTotal": 8925000, "status": "active" }
+      "billedToContactId": "uuid", "billedToName": "SURAT FABRICS",
+      "grandTotal": 8925000, "status": "active", "state": "paid" }
   ],
   "page": 1, "pageSize": 50, "total": 3
 }
