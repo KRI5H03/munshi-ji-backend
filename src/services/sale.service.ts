@@ -28,6 +28,7 @@ import { billMovedStock, returnStock } from "./stock-return.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
+import { assertSide, lockPartyForBill } from "./party-side.service.js";
 import type {
   CancelSaleInput,
   CreateSaleInput,
@@ -137,15 +138,7 @@ export async function loadParties(
 }> {
   const business = await getBusiness(businessId);
   const billedTo = await getContact(businessId, billedToId);
-  if (!(
-    billedTo.contactType === "customer" || billedTo.contactType === "both"
-  )) {
-    throw new AppError(
-      400,
-      "NOT_A_CUSTOMER",
-      `${billedTo.name} is a supplier, not a customer.`,
-    );
-  }
+  assertSide(billedTo, "customer");
   const shippedTo = shippedToId
     ? await getContact(businessId, shippedToId)
     : null;
@@ -316,6 +309,7 @@ export async function createSale(
   const fy = getFinancialYear(input.date);
   const built = buildLines(input.lines, input.discounts, input.date);
   return db.transaction(async (tx) => {
+    await lockPartyForBill(tx, businessId, billedTo.id, "customer");
     const itemMap = await loadItemsForSale(
       tx,
       businessId,

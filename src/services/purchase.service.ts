@@ -17,6 +17,7 @@ import type { Tx } from "./counter.service.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
+import { assertSide, lockPartyForBill } from "./party-side.service.js";
 import type {
   CancelPurchaseInput,
   CreatePurchaseInput,
@@ -49,24 +50,13 @@ type PurchaseLineRow = Omit<
   "businessId" | "invoiceId" | "itemId"
 > & { itemId: string | null };
 
-// Party must be able to sell to us.
-export function assertSupplier(contact: ContactRow): void {
-  if (!(contact.contactType === "supplier" || contact.contactType === "both")) {
-    throw new AppError(
-      400,
-      "NOT_A_SUPPLIER",
-      `${contact.name} is a customer, not a supplier.`,
-    );
-  }
-}
-
 export async function loadSupplier(
   businessId: string,
   supplierId: string,
 ): Promise<{ business: BusinessRow; supplier: ContactRow }> {
   const business = await getBusiness(businessId);
   const supplier = await getContact(businessId, supplierId);
-  assertSupplier(supplier);
+  assertSide(supplier, "supplier");
   return { business, supplier };
 }
 
@@ -319,6 +309,7 @@ export async function createPurchase(
   if (input.paid) assertNotFuture(input.date);
   try {
     return await db.transaction(async (tx) => {
+      await lockPartyForBill(tx, businessId, supplier.id, "supplier");
       await assertNotDuplicate(tx, businessId, supplier, input.supplierInvoiceNo);
       const itemIds = input.lines.flatMap((l) =>
         l.kind === "item" ? [l.itemId] : [],
