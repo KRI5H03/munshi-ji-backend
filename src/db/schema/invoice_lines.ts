@@ -31,7 +31,7 @@ export const invoiceLines = pgTable(
       .references(() => items.id),
     description: text("description").notNull(),
     hsnCode: varchar("hsn_code", { length: 8 }).notNull(),
-    designNo: text("design_no").notNull(),
+    designNo: text("design_no"),
     unit: text("unit").notNull(),
     qty: integer("qty").notNull(),
     rate: bigint("rate", { mode: "number" }).notNull(),

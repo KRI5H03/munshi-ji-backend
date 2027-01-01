@@ -129,3 +129,27 @@ describe("helpers", () => {
     expect(todayInIndia(new Date("2026-12-19T18:31:00Z"))).toBe("2026-12-20");
   });
 });
+
+describe("opening balance (₹4,000 as on 5 Apr)", () => {
+  const open = { amount: 4_00_000, asOn: "2026-04-05" };
+  it("part-paid: the money goes to it first, even before an older bill", () => {
+    const d = allocateFifo(bills, [pay(3_00_000)], open);
+    expect(d.opening).toEqual({ ...open, paid: 3_00_000, due: 1_00_000, state: "part_paid" });
+    expect(d.bills.every((b) => b.state === "unpaid")).toBe(true);
+    expect([d.owed, d.oldestUnpaidDate]).toEqual([18_00_000, "2026-04-05"]);
+  });
+  it("fully paid: exact amount, the next unpaid is the first bill", () => {
+    const d = allocateFifo(bills, [pay(4_00_000)], open);
+    expect(d.opening).toMatchObject({ due: 0, state: "paid" });
+    expect([d.owed, d.oldestUnpaidDate]).toEqual([17_00_000, "2026-04-01"]);
+  });
+  it("overpaid: the rest clears bills, then becomes an advance", () => {
+    expect(allocateFifo(bills, [pay(14_00_000)], open).bills[0]).toMatchObject({ id: "a", state: "paid" });
+    const d = allocateFifo(bills, [pay(22_00_000)], open);
+    expect([d.owed, d.surplus, d.oldestUnpaidDate]).toEqual([0, 1_00_000, null]);
+  });
+  it("kasar clears it like money; a cancelled receipt gives it back", () => {
+    expect(allocateFifo([], [pay(3_90_000, 10_000)], open).opening?.state).toBe("paid");
+    expect(allocateFifo([], [pay(4_00_000, 0, true)], open)).toMatchObject({ owed: 4_00_000, oldestUnpaidDate: "2026-04-05" });
+  });
+});

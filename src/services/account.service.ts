@@ -1,17 +1,21 @@
 // The party page: what a customer owes us / what we owe a supplier, their
 // bills with paid status, and a Busy-style statement. All calculated live.
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { invoices, ledgerEntries, payments } from "../db/schema/index.js";
+import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { firmBanks, invoiceLines, invoices, ledgerEntries, openingBalances, payments, purchaseLines } from "../db/schema/index.js";
 import { db } from "../db/connection.js";
 import { getContact } from "./contact.service.js";
 import { slicePage, type Page, type Paging } from "../core/paging.js";
+import { cutRange, financialYearRange, type Range, type RangeTotals } from "../core/statement.js";
 import {
   allocateFifo,
   isOverdue,
+  openingState,
   purchaseState,
   todayInIndia,
   type BillState,
   type DueBill,
+  type Opening,
+  type OpeningState,
 } from "../core/payments.js";
 
 type Side = "customer" | "supplier";
@@ -36,13 +40,19 @@ export type AccountPayment = {
   amount: number;
   kasar: number;
   mode: string;
+  bankName: string | null; // UPI, bank, cheque
   note: string | null;
   status: "active" | "cancelled";
   cancelReason: string | null;
 };
 
+export type StatementType = "opening" | "sale" | "purchase" | "receipt" | "payment" | "kasar" | "cancel";
+
 export type StatementRow = {
   date: string;
+  type: StatementType;
+  billNo: string | null; // our bill no., the supplier's bill no., or the receipt no.
+  details: string; // items of a bill (filled in for the page sent), or how it was paid
   particulars: string;
   debit: number;
   credit: number;
@@ -52,6 +62,7 @@ export type StatementRow = {
 };
 
 export type AccountSide = {
+  opening: OpeningState | null;
   owed: number;
   surplus: number;
   oldestUnpaidDate: string | null;
@@ -90,8 +101,9 @@ async function billsOf(businessId: string, contactIds: string[], side: Side) {
 
 async function paymentsOf(businessId: string, contactIds: string[], side: Side) {
   return db
-    .select()
+    .select({ ...getTableColumns(payments), bankName: firmBanks.name })
     .from(payments)
+    .leftJoin(firmBanks, eq(firmBanks.id, payments.bankId))
     .where(
       and(
         eq(payments.businessId, businessId),
@@ -100,6 +112,13 @@ async function paymentsOf(businessId: string, contactIds: string[], side: Side) 
       ),
     )
     .orderBy(asc(payments.date), asc(payments.createdAt));
+}
+
+async function openingsOf(businessId: string, contactIds: string[]) {
+  return db
+    .select()
+    .from(openingBalances)
+    .where(and(eq(openingBalances.businessId, businessId), inArray(openingBalances.contactId, contactIds)));
 }
 
 type BillRow = Awaited<ReturnType<typeof billsOf>>[number];
@@ -112,13 +131,15 @@ function toDueBill(b: BillRow): DueBill {
 }
 
 /** Owed, oldest unpaid and per-bill state for one side of one party. */
-export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today: string) {
+export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today: string, open: Opening | null = null) {
   if (side === "customer") {
     const dues = allocateFifo(
       bills.map(toDueBill),
       pays.map((p) => ({ amount: p.amount, kasar: p.kasar, cancelled: p.status === "cancelled" })),
+      open,
     );
     return {
+      opening: dues.opening,
       owed: dues.owed,
       surplus: dues.surplus,
       oldestUnpaidDate: dues.oldestUnpaidDate,
@@ -126,10 +147,13 @@ export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today
       perBill: new Map(dues.bills.map((b) => [b.id, { paid: b.paid, due: b.due, state: b.state, paymentId: null as string | null }])),
     };
   }
-  const payOf = new Map(pays.filter((p) => p.status === "active").map((p) => [p.invoiceId!, p.id]));
+  const active = pays.filter((p) => p.status === "active");
+  const payOf = new Map(active.filter((p) => p.invoiceId).map((p) => [p.invoiceId!, p.id]));
+  // Payments without a purchase pay the opening balance, in parts.
+  const opening = open && openingState(open, active.filter((p) => !p.invoiceId).reduce((s, p) => s + p.amount, 0));
   const perBill = new Map<string, { paid: number; due: number; state: BillState; paymentId: string | null }>();
-  let owed = 0;
-  let oldestUnpaidDate: string | null = null;
+  let owed = opening?.due ?? 0;
+  let oldestUnpaidDate: string | null = owed > 0 ? open!.asOn : null;
   for (const b of [...bills].sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : seq(x) - seq(y)))) {
     const paymentId = payOf.get(b.id) ?? null;
     const state = purchaseState(b.status === "cancelled", b.grandTotal, paymentId !== null);
@@ -139,7 +163,7 @@ export function sideDues(side: Side, bills: BillRow[], pays: PaymentRow[], today
     if (due > 0 && oldestUnpaidDate === null) oldestUnpaidDate = b.date;
     perBill.set(b.id, { paid, due, state, paymentId });
   }
-  return { owed, surplus: 0, oldestUnpaidDate, overdue: false, perBill };
+  return { opening, owed, surplus: 0, oldestUnpaidDate, overdue: false, perBill };
 }
 
 function lastPaymentOf(pays: PaymentRow[]) {
@@ -148,12 +172,29 @@ function lastPaymentOf(pays: PaymentRow[]) {
   return last ? { date: last.date, amount: last.amount, receiptNo: last.receiptNo } : null;
 }
 
-async function statementOf(businessId: string, contactId: string, side: Side): Promise<StatementRow[]> {
+const TYPE_OF: Record<string, StatementType> = {
+  sale: "sale",
+  purchase: "purchase",
+  payment_received: "receipt",
+  payment_paid: "payment",
+  kasar: "kasar",
+  cancel: "cancel",
+};
+const MODE_TEXT = { cash: "Cash", upi: "UPI", bank: "Bank", cheque: "Cheque" };
+
+async function statementOf(businessId: string, contactId: string, side: Side, open: Opening | null): Promise<StatementRow[]> {
   // Which side a ledger row belongs to: by its payment's direction, else its bill's type.
   const rows = await db
     .select({
       date: ledgerEntries.date,
       narration: ledgerEntries.narration,
+      entryType: ledgerEntries.entryType,
+      billNo: sql<string | null>`coalesce(${invoices.invoiceNo}, ${invoices.supplierInvoiceNo}, ${payments.receiptNo})`,
+      mode: payments.mode,
+      note: payments.note,
+      bankName: firmBanks.name,
+      payCancelReason: payments.cancelReason,
+      billCancelReason: invoices.cancelReason,
       debit: ledgerEntries.debit,
       credit: ledgerEntries.credit,
       invoiceId: ledgerEntries.invoiceId,
@@ -168,6 +209,7 @@ async function statementOf(businessId: string, contactId: string, side: Side): P
     .from(ledgerEntries)
     .leftJoin(payments, eq(payments.id, ledgerEntries.paymentId))
     .leftJoin(invoices, eq(invoices.id, ledgerEntries.invoiceId))
+    .leftJoin(firmBanks, eq(firmBanks.id, payments.bankId))
     .where(and(eq(ledgerEntries.businessId, businessId), eq(ledgerEntries.contactId, contactId)))
     // Same moment (a receipt and its kasar): the money line first, then kasar.
     .orderBy(
@@ -176,30 +218,76 @@ async function statementOf(businessId: string, contactId: string, side: Side): P
       sql`${ledgerEntries.entryType} = 'kasar'`,
       asc(ledgerEntries.id),
     );
-  let balance = 0;
-  return rows
+  const detailsOf = (r: (typeof rows)[number]): string => {
+    if (r.entryType === "cancel") {
+      return `${r.paymentId ? (side === "customer" ? "Receipt" : "Payment") : "Bill"} cancelled: ${(r.paymentId ? r.payCancelReason : r.billCancelReason) ?? ""}`;
+    }
+    if (r.entryType === "kasar") return "Written off";
+    if (!r.paymentId) return "";
+    const how = [r.mode && MODE_TEXT[r.mode], r.bankName, r.note];
+    if (r.entryType === "payment_paid" && !r.invoiceId) how.unshift("Towards opening balance");
+    return how.filter(Boolean).join(", ");
+  };
+  const out: StatementRow[] = rows
     .filter((r) => r.side === side)
-    .map((r) => {
-      balance += r.debit - r.credit;
-      return {
-        date: r.date,
-        particulars: r.narration ?? "",
-        debit: r.debit,
-        credit: r.credit,
-        balance,
-        invoiceId: r.invoiceId,
-        paymentId: r.paymentId,
-      };
+    .map((r) => ({
+      date: r.date,
+      type: TYPE_OF[r.entryType] ?? "sale",
+      billNo: r.billNo,
+      details: detailsOf(r),
+      particulars: r.narration ?? "",
+      debit: r.debit,
+      credit: r.credit,
+      balance: 0,
+      invoiceId: r.invoiceId,
+      paymentId: r.paymentId,
+    }));
+  if (open) {
+    // Owed before that day starts: above everything dated on it.
+    const at = out.findIndex((r) => r.date >= open.asOn);
+    out.splice(at < 0 ? out.length : at, 0, {
+      date: open.asOn,
+      type: "opening",
+      billNo: null,
+      details: "Owed before this day",
+      particulars: "Opening balance",
+      debit: side === "customer" ? open.amount : 0,
+      credit: side === "supplier" ? open.amount : 0,
+      balance: 0,
+      invoiceId: null,
+      paymentId: null,
     });
+  }
+  let balance = 0;
+  for (const r of out) r.balance = balance += r.debit - r.credit;
+  return out;
+}
+
+/** Adds each bill's items ("KURTA, SHIRT") to the rows about to be sent. */
+async function addBillItems(businessId: string, rows: StatementRow[]): Promise<StatementRow[]> {
+  const ids = [...new Set(rows.filter((r) => r.type === "sale" || r.type === "purchase").flatMap((r) => r.invoiceId ?? []))];
+  if (ids.length === 0) return rows;
+  const from = (t: typeof invoiceLines | typeof purchaseLines) =>
+    db
+      .select({ invoiceId: t.invoiceId, description: t.description })
+      .from(t)
+      .where(and(eq(t.businessId, businessId), inArray(t.invoiceId, ids)))
+      .orderBy(asc(t.invoiceId), asc(t.lineNo));
+  const names = new Map<string, Set<string>>();
+  for (const l of (await Promise.all([from(invoiceLines), from(purchaseLines)])).flat()) {
+    names.set(l.invoiceId, (names.get(l.invoiceId) ?? new Set()).add(l.description));
+  }
+  return rows.map((r) => ((r.type === "sale" || r.type === "purchase") && r.invoiceId ? { ...r, details: [...(names.get(r.invoiceId) ?? [])].join(", ") } : r));
 }
 
 async function sideOf(businessId: string, contactId: string, side: Side, order: Order, today: string): Promise<AccountSide> {
+  const open = (await openingsOf(businessId, [contactId])).find((o) => o.side === side) ?? null;
   const [bills, pays, statement] = await Promise.all([
     billsOf(businessId, [contactId], side),
     paymentsOf(businessId, [contactId], side),
-    statementOf(businessId, contactId, side),
+    statementOf(businessId, contactId, side, open),
   ]);
-  const d = sideDues(side, bills, pays, today);
+  const d = sideDues(side, bills, pays, today, open);
   const billNo = new Map(bills.map((b) => [b.id, side === "customer" ? b.invoiceNo : b.supplierInvoiceNo]));
   const list: AccountBill[] = bills.map((b) => {
     const s = d.perBill.get(b.id)!;
@@ -207,6 +295,7 @@ async function sideOf(businessId: string, contactId: string, side: Side, order: 
   });
   if (order === "newest") list.reverse();
   return {
+    opening: d.opening,
     owed: d.owed,
     surplus: d.surplus,
     oldestUnpaidDate: d.oldestUnpaidDate,
@@ -223,6 +312,7 @@ async function sideOf(businessId: string, contactId: string, side: Side, order: 
         amount: p.amount,
         kasar: p.kasar,
         mode: p.mode,
+        bankName: p.bankName,
         note: p.note,
         status: p.status,
         cancelReason: p.cancelReason,
@@ -257,16 +347,18 @@ export async function duesFor(businessId: string, contactIds: string[]): Promise
   const out = new Map<string, DuesSummary>();
   if (contactIds.length === 0) return out;
   const today = todayInIndia();
-  const [sales, receipts, purchases, paid] = await Promise.all([
+  const [sales, receipts, purchases, paid, openings] = await Promise.all([
     billsOf(businessId, contactIds, "customer"),
     paymentsOf(businessId, contactIds, "customer"),
     billsOf(businessId, contactIds, "supplier"),
     paymentsOf(businessId, contactIds, "supplier"),
+    openingsOf(businessId, contactIds),
   ]);
   const group = <T extends { contactId: string }>(rows: T[], id: string) => rows.filter((r) => r.contactId === id);
   for (const id of contactIds) {
-    const c = sideDues("customer", group(sales, id), group(receipts, id), today);
-    const s = sideDues("supplier", group(purchases, id), group(paid, id), today);
+    const open = (side: Side) => openings.find((o) => o.contactId === id && o.side === side);
+    const c = sideDues("customer", group(sales, id), group(receipts, id), today, open("customer"));
+    const s = sideDues("supplier", group(purchases, id), group(paid, id), today, open("supplier"));
     out.set(id, { owed: c.owed, surplus: c.surplus, oldestUnpaidDate: c.oldestUnpaidDate, overdue: c.overdue, supplierOwed: s.owed });
   }
   return out;
@@ -285,10 +377,12 @@ export type AccountQuery = {
   side?: Side | undefined; // which ledger the Statement tab shows; only matters for a "both" party
   order: Order;
   paging: Paging;
-  all?: boolean; // Print: the whole statement, not one page
+  range?: Range | undefined; // Statement: which dates; default this financial year
+  all?: boolean; // Print and Excel: the whole range, not one page
 };
 
 export type SideSummary = {
+  opening: OpeningState | null;
   owed: number;
   surplus: number;
   oldestUnpaidDate: string | null;
@@ -301,6 +395,7 @@ export type SideSummary = {
 function summaryOf(s: AccountSide, order: Order): SideSummary {
   const oldestFirst = order === "oldest" ? s.bills : [...s.bills].reverse();
   return {
+    opening: s.opening,
     owed: s.owed,
     surplus: s.surplus,
     oldestUnpaidDate: s.oldestUnpaidDate,
@@ -320,20 +415,19 @@ export async function getAccountPage(businessId: string, contactId: string, q: A
   const tab: AccountTab = q.tab && tabs.includes(q.tab) ? q.tab : tabs[0]!;
   const side: Side = q.side === "supplier" && asSupplier ? "supplier" : asCustomer ? "customer" : "supplier";
 
-  let list: Page<AccountBill> | Page<StatementRow>;
+  let list: Page<AccountBill | StatementRow>;
   let payments: AccountPayment[] = [];
-  let totals: { debit: number; credit: number; closing: number } | null = null;
+  let totals: RangeTotals | null = null;
+  const range = q.range ?? financialYearRange(today);
   if (tab === "statement") {
     const s = (side === "customer" ? asCustomer : asSupplier)!;
-    const rows = q.order === "newest" ? [...s.statement].reverse() : s.statement;
-    list = q.all ? { rows, page: 1, pageSize: rows.length, total: rows.length } : slicePage(rows, q.paging);
-    const shown = new Set(list.rows.map((r) => r.paymentId).filter(Boolean));
+    const cut = cutRange(s.statement, range);
+    const rows = q.order === "newest" ? [...cut.rows].reverse() : cut.rows;
+    const page = q.all ? { rows, page: 1, pageSize: rows.length, total: rows.length } : slicePage(rows, q.paging);
+    list = { ...page, rows: await addBillItems(businessId, page.rows) };
+    const shown = new Set(page.rows.map((r) => r.paymentId).filter(Boolean));
     payments = s.payments.filter((p) => shown.has(p.id));
-    totals = {
-      debit: s.statement.reduce((a, r) => a + r.debit, 0),
-      credit: s.statement.reduce((a, r) => a + r.credit, 0),
-      closing: s.statement.at(-1)?.balance ?? 0,
-    };
+    totals = cut.totals;
   } else {
     list = slicePage((tab === "sales" ? asCustomer : asSupplier)!.bills, q.paging);
   }
@@ -346,6 +440,7 @@ export async function getAccountPage(businessId: string, contactId: string, q: A
     tab,
     side,
     order: q.order,
+    range,
     list,
     payments,
     totals,

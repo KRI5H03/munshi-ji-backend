@@ -158,7 +158,7 @@ describe.skipIf(!run)("paging (Postgres)", () => {
   it("party page statement: paged, totals and closing over every line", async () => {
     const s1 = await getAccountPage(businessId, customerId, { tab: "statement", order: "oldest", paging: pg(1) });
     expect(s1.list.total).toBe(SALES + 1); // 45 bills + 1 receipt
-    expect(s1.totals).toEqual({ debit: 105_000 * SALES, credit: 105_000 * 40, closing: 105_000 * 5 });
+    expect(s1.totals).toEqual({ opening: 0, debit: 105_000 * SALES, credit: 105_000 * 40, closing: 105_000 * 5 });
     // Newest first: the receipt is on page 1 with its payment, for the Cancel button.
     const n1 = await getAccountPage(businessId, customerId, { tab: "statement", order: "newest", paging: pg(1) });
     expect(n1.list.rows[0]).toMatchObject({ credit: 105_000 * 40, balance: 105_000 * 5 });

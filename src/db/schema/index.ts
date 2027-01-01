@@ -13,3 +13,5 @@ export * from "./user_businesses.js";
 export * from "./users.js";
 export * from "./purchase_lines.js";
 export * from "./payments.js";
+export * from "./firm_banks.js";
+export * from "./opening_balances.js";

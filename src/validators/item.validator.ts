@@ -4,7 +4,14 @@ import { HSN_PATTERN } from "../core/tax.js";
 const itemFields = z.object({
   description: z.string().trim().min(1).max(200),
   hsnCode: z.string().trim().regex(HSN_PATTERN, "Invalid HSN code"),
-  designNo: z.string().trim().min(1).max(50),
+  // Optional: blank or null = no design number. The ones used stay unique.
+  designNo: z
+    .string()
+    .trim()
+    .max(50)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v || null)),
   unit: z.string().trim().toUpperCase().min(1).max(10),
 });
 

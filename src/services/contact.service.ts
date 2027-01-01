@@ -1,8 +1,8 @@
-import { and, count, eq, ilike, inArray, isNull, or, asc } from "drizzle-orm";
+import { and, count, eq, ilike, inArray, isNull, ne, or, asc } from "drizzle-orm";
 import { likePattern, type Page, type Paging } from "../core/paging.js";
 import { isValidStateCode } from "../config/states.js";
 import { db } from "../db/connection.js";
-import { contacts } from "../db/schema/index.js";
+import { contacts, openingBalances } from "../db/schema/index.js";
 import { AppError } from "../utils/AppError.js";
 import type {
   CreateContactInput,
@@ -133,6 +133,17 @@ export async function updateContact(
   }
   if (!isValidStateCode(stateCode)) {
     throw new AppError(400, "INVALID_STATE", "Invalid state code.");
+  }
+  // Changing the type hides that side of the account, so its opening balance would vanish.
+  const type = input.contactType ?? existing.contactType;
+  if (type !== "both" && type !== existing.contactType) {
+    const [open] = await db
+      .select({ side: openingBalances.side })
+      .from(openingBalances)
+      .where(and(eq(openingBalances.businessId, businessId), eq(openingBalances.contactId, contactId), ne(openingBalances.side, type)));
+    if (open) {
+      throw new AppError(409, "HAS_OPENING", `${existing.name} has an opening balance as a ${open.side}. Remove it first.`);
+    }
   }
   const [row] = await db
     .update(contacts)

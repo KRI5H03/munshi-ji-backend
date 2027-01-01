@@ -1,4 +1,4 @@
-import { uuid, pgTable, text, char, timestamp } from "drizzle-orm/pg-core";
+import { uuid, pgTable, text, char, boolean, timestamp } from "drizzle-orm/pg-core";
 
 export const businesses = pgTable("businesses", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -11,6 +11,9 @@ export const businesses = pgTable("businesses", {
   msmeUdhyamNo: text("msme_udhyam_no"),
   branchAddress: text("branch_address"),
   jurisdiction: text("jurisdiction"),
+  // OFF: bills save with no stock check and no stock change, and every screen hides stock.
+  trackStock: boolean("track_stock").notNull().default(true),
+  // The bank printed on bills: a copy of the firm_banks row marked print_on_bills (bank.service.ts keeps it equal).
   bankName: text("bank_name"),
   bankAccountNo: text("bank_account_no"),
   ifsc: char("ifsc", { length: 11 }),

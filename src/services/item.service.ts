@@ -2,12 +2,14 @@ import { and, count, eq, ilike, isNull, or, asc, sql } from "drizzle-orm";
 import { likePattern, type Page, type Paging } from "../core/paging.js";
 import { db } from "../db/connection.js";
 import { auditLogs, items, stockMovements } from "../db/schema/index.js";
+import { getBusiness } from "./business.service.js";
 import { AppError } from "../utils/AppError.js";
 import type {
   AdjustStockInput,
   CreateItemInput,
   UpdateItemInput,
 } from "../validators/item.validator.js";
+import { itemLabel } from "../core/itemLabel.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
 
 export async function createItem(
@@ -22,7 +24,7 @@ export async function createItem(
         businessId,
         description: input.description,
         hsnCode: input.hsnCode,
-        designNo: input.designNo,
+        designNo: input.designNo ?? null,
         unit: input.unit,
         stockQty: input.openingStock,
       })
@@ -102,7 +104,8 @@ export async function updateItem(
     .set({
       description: input.description ?? existing.description,
       hsnCode: input.hsnCode ?? existing.hsnCode,
-      designNo: input.designNo ?? existing.designNo,
+      // null clears it; left out keeps it.
+      designNo: input.designNo === undefined ? existing.designNo : input.designNo,
       unit: input.unit ?? existing.unit,
       updatedAt: new Date(),
     })
@@ -134,6 +137,9 @@ export async function adjustStock(
   if (!UUID_PATTERN.test(itemId)) {
     throw new AppError(400, "INVALID_ID", "Invalid item id.");
   }
+  if (!(await getBusiness(businessId)).trackStock) {
+    throw new AppError(409, "STOCK_OFF", "Track stock is off for this firm. Turn it on in Firm settings.");
+  }
   return db.transaction(async (tx) => {
     const [item] = await tx
       .select()
@@ -154,7 +160,7 @@ export async function adjustStock(
       throw new AppError(
         409,
         "INSUFFICIENT_STOCK",
-        `Only ${item.stockQty} left of ${item.designNo}.`,
+        `Only ${item.stockQty} left of ${itemLabel(item)}.`,
       );
     }
     await tx.insert(stockMovements).values({

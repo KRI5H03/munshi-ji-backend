@@ -36,6 +36,13 @@
       "when": 1797708606749,
       "tag": "0004_receipt_no_with_year",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798201577071,
+      "tag": "0005_daily_use",
+      "breakpoints": true
     }
   ]
 }

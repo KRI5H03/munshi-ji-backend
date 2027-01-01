@@ -23,7 +23,8 @@ import {
   stockMovements,
 } from "../db/schema/index.js";
 import { nextSerial, type Tx } from "./counter.service.js";
-import { lockItemsInOrder } from "./stock-lock.js";
+import { assertNotBeforeOpening } from "./opening.service.js";
+import { billMovedStock, returnStock } from "./stock-return.js";
 import { AppError } from "../utils/AppError.js";
 import { getBusiness } from "./business.service.js";
 import { getContact } from "./contact.service.js";
@@ -40,6 +41,7 @@ import {
 import { formatInvoiceNo } from "../core/invoiceNumber.js";
 import type { TaxLine, TaxSummaryRow } from "../core/tax.js";
 import { getFinancialYear } from "../core/fy.js";
+import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
 
@@ -118,7 +120,7 @@ export function checkStock(
       throw new AppError(
         400,
         "INSUFFICIENT_STOCK",
-        `Only ${item.stockQty} left of ${item.designNo}.`,
+        `Only ${item.stockQty} left of ${itemLabel(item)}.`,
       );
     }
   }
@@ -321,7 +323,7 @@ export async function createSale(
       businessId,
       input.lines.map((l) => l.itemId),
     );
-    checkStock(input.lines, itemMap);
+    if (business.trackStock) checkStock(input.lines, itemMap);
 
     const totals = computeTotals(
       toTaxLines(built, input.lines, itemMap),
@@ -347,6 +349,7 @@ export async function createSale(
     if (!invoice) {
       throw new Error("createSale: invoice insert returned no row.");
     }
+    await assertNotBeforeOpening(tx, { businessId, contactId: billedTo.id, side: "customer", date: input.date, what: "Bill" });
     await insertLinesAndSummary(
       tx,
       businessId,
@@ -356,7 +359,7 @@ export async function createSale(
       itemMap,
       totals.taxSummary,
     );
-    await moveStockForSale(tx, businessId, invoice.id, userId, input.lines);
+    if (business.trackStock) await moveStockForSale(tx, businessId, invoice.id, userId, input.lines);
     await writeLedgerAndAudit(tx, {
       businessId,
       userId,
@@ -374,6 +377,7 @@ export type InvoiceDoc = {
   invoice: typeof invoices.$inferSelect;
   lines: (typeof invoiceLines.$inferSelect)[];
   taxSummary: (typeof invoiceTaxSummary.$inferSelect)[];
+  stockMoved: boolean; // false when it was saved with stock tracking off
 };
 
 export async function getSale(
@@ -426,7 +430,7 @@ export async function getInvoiceDoc(
       ),
     )
     .orderBy(asc(invoiceTaxSummary.hsnCode));
-  return { invoice, lines, taxSummary };
+  return { invoice, lines, taxSummary, stockMoved: await billMovedStock(businessId, invoiceId) };
 }
 
 /** Bills list: search (customer name or bill no.) and sort run over every bill; one page comes back. */
@@ -515,36 +519,8 @@ export async function cancelSale(
         `Bill ${invoice.invoiceNo} is already cancelled.`,
       );
     }
-    const lines = await tx
-      .select({ itemId: invoiceLines.itemId, qty: invoiceLines.qty })
-      .from(invoiceLines)
-      .where(
-        and(
-          eq(invoiceLines.invoiceId, invoiceId),
-          eq(invoiceLines.businessId, businessId),
-        ),
-      );
-    // Lock every item first, in id order, then put the stock back.
-    await lockItemsInOrder(tx, businessId, lines.map((l) => l.itemId));
-    for (const line of lines) {
-      await tx.insert(stockMovements).values({
-        businessId,
-        itemId: line.itemId,
-        invoiceId,
-        qtyChange: line.qty,
-        reason: "cancel",
-        createdBy: userId,
-      });
-      await tx
-        .update(items)
-        .set({
-          stockQty: sql`${items.stockQty} + ${line.qty}`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(eq(items.id, line.itemId), eq(items.businessId, businessId)),
-        );
-    }
+    // Puts back only what this bill took: nothing if it was saved with stock tracking off.
+    await returnStock(tx, { businessId, userId, invoiceId });
     if (invoice.grandTotal > 0) {
       await tx.insert(ledgerEntries).values({
         businessId,

@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { cancelPayment, markPurchasePaid, receivePayment } from "../services/payment.service.js";
+import { cancelPayment, markPurchasePaid, payOpening, receivePayment } from "../services/payment.service.js";
 import { AppError } from "../utils/AppError.js";
 
 function who(req: Request, name: string): { businessId: string; userId: string } {
@@ -24,6 +24,11 @@ export async function markPurchasePaidController(req: Request, res: Response): P
   const { businessId, userId } = who(req, "markPurchasePaidController");
   const id = idParam(req, "markPurchasePaidController");
   res.status(201).json({ payment: await markPurchasePaid(businessId, userId, id, req.body) });
+}
+
+export async function payOpeningController(req: Request, res: Response): Promise<void> {
+  const { businessId, userId } = who(req, "payOpeningController");
+  res.status(201).json({ payment: await payOpening(businessId, userId, req.body) });
 }
 
 // Owner only.

@@ -11,11 +11,15 @@ import { db } from "../db/connection.js";
 import type { Tx } from "./counter.service.js";
 import { AppError } from "../utils/AppError.js";
 import { UUID_PATTERN } from "../utils/jwt.js";
+import { formatPaise } from "../core/money.js";
+import { assertNotBeforeOpening, openingOf, paidOfOpening } from "./opening.service.js";
+import { bankForPayment } from "./bank.service.js";
 import { getFinancialYear } from "../core/fy.js";
 import { todayInIndia } from "../core/payments.js";
 import type {
   CancelPaymentInput,
   MarkPaidInput,
+  PayOpeningInput,
   ReceivePaymentInput,
 } from "../validators/payment.validator.js";
 
@@ -68,6 +72,8 @@ export async function receivePayment(
     if (contact.contactType === "supplier") {
       throw new AppError(400, "NOT_A_CUSTOMER", `${contact.name} is a supplier, not a customer.`);
     }
+    await assertNotBeforeOpening(tx, { businessId, contactId: contact.id, side: "customer", date: input.date, what: "Payment" });
+    const bankId = await bankForPayment(tx, businessId, input.mode, input.bankId);
     const fy = getFinancialYear(input.date);
     const serial = await nextReceiptSerial(tx, businessId, fy);
     const no = receiptNo(serial, fy);
@@ -84,6 +90,7 @@ export async function receivePayment(
         amount: input.amount,
         kasar: input.kasar,
         mode: input.mode,
+        bankId,
         note: input.note || null,
         createdBy: userId,
       })
@@ -139,9 +146,10 @@ export async function insertPurchasePayment(
   businessId: string,
   userId: string,
   invoice: PurchaseForPayment,
-  p: { date: string; mode: Mode; note?: string | undefined },
+  p: { date: string; mode: Mode; bankId?: string | undefined; note?: string | undefined },
 ): Promise<PaymentRow> {
   assertNotFuture(p.date);
+  const bankId = await bankForPayment(tx, businessId, p.mode, p.bankId);
   const [payment] = await tx
     .insert(payments)
     .values({
@@ -153,6 +161,7 @@ export async function insertPurchasePayment(
       date: p.date,
       amount: invoice.grandTotal,
       mode: p.mode,
+      bankId,
       note: p.note || null,
       createdBy: userId,
     })
@@ -178,6 +187,62 @@ export async function insertPurchasePayment(
     mode: p.mode,
   });
   return payment;
+}
+
+/** Pays a supplier's opening balance, all of it or a part. Never more than is left. */
+export async function payOpening(businessId: string, userId: string, input: PayOpeningInput): Promise<PaymentRow> {
+  assertNotFuture(input.date);
+  return db.transaction(async (tx) => {
+    // Lock the party, like setOpening: two payments at once cannot both take the last rupee.
+    const [contact] = await tx
+      .select()
+      .from(contacts)
+      .where(and(eq(contacts.id, input.contactId), eq(contacts.businessId, businessId), sql`${contacts.deletedAt} is null`))
+      .for("update");
+    if (!contact) throw new AppError(404, "CONTACT_NOT_FOUND", "Contact not found.");
+    const open = await openingOf(tx, businessId, contact.id, "supplier");
+    if (!open) throw new AppError(409, "NO_OPENING", `${contact.name} has no opening balance to pay.`);
+    await assertNotBeforeOpening(tx, { businessId, contactId: contact.id, side: "supplier", date: input.date, what: "Payment" });
+    const left = open.amount - (await paidOfOpening(tx, businessId, contact.id));
+    if (input.amount > left) {
+      throw new AppError(
+        409,
+        "MORE_THAN_LEFT",
+        left === 0 ? "The opening balance is already fully paid." : `Only ₹${formatPaise(left)} is left of the opening balance.`,
+      );
+    }
+    const bankId = await bankForPayment(tx, businessId, input.mode, input.bankId);
+    const [payment] = await tx
+      .insert(payments)
+      .values({
+        businessId,
+        contactId: contact.id,
+        direction: "paid",
+        fy: getFinancialYear(input.date),
+        date: input.date,
+        amount: input.amount,
+        mode: input.mode,
+        bankId,
+        note: input.note || null,
+        createdBy: userId,
+      })
+      .returning();
+    if (!payment) throw new Error("payOpening: insert returned no row.");
+    await tx.insert(ledgerEntries).values({
+      businessId,
+      contactId: contact.id,
+      entryType: "payment_paid",
+      paymentId: payment.id,
+      date: input.date,
+      debit: input.amount,
+      credit: 0,
+      mode: input.mode,
+      narration: `Paid towards opening balance (${MODE_LABEL[input.mode]})`,
+      createdBy: userId,
+    });
+    await audit(tx, businessId, userId, payment.id, "create", null, { opening: true, amount: input.amount, mode: input.mode });
+    return payment;
+  });
 }
 
 /** The active payment of a purchase, if any. */
@@ -253,7 +318,9 @@ export async function cancelPayment(
     const received = payment.direction === "received";
     const total = payment.amount + payment.kasar;
     let what = `receipt ${payment.receiptNo}`;
-    if (!received) {
+    if (!received && !payment.invoiceId) {
+      what = "payment towards opening balance";
+    } else if (!received) {
       const [bill] = await tx
         .select({ no: invoices.supplierInvoiceNo })
         .from(invoices)
