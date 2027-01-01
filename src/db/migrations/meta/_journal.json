@@ -57,6 +57,13 @@
       "when": 1798807136952,
       "tag": "0007_fast_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798808805775,
+      "tag": "0008_gst_opening_credit",
+      "breakpoints": true
     }
   ]
 }
