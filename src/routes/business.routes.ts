@@ -11,6 +11,8 @@ import {
   listBanksController,
   updateBankController,
 } from "../controllers/bank.controller.js";
+import { getGstOpeningController, removeGstOpeningController, setGstOpeningController } from "../controllers/gst-opening.controller.js";
+import { setGstOpeningSchema } from "../validators/gst-opening.validator.js";
 import { createBankSchema, updateBankSchema } from "../validators/bank.validator.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { requireTenant } from "../middleware/tenant.middleware.js";
@@ -41,5 +43,9 @@ router.get("/banks", requireAuth, requireTenant, listBanksController);
 router.post("/banks", requireAuth, requireTenant, validateBody(createBankSchema), createBankController);
 router.patch("/banks/:id", requireAuth, requireTenant, validateBody(updateBankSchema), updateBankController);
 router.delete("/banks/:id", requireAuth, requireTenant, deleteBankController);
+
+router.get("/gst-opening", requireAuth, requireTenant, getGstOpeningController);
+router.put("/gst-opening", requireAuth, requireTenant, validateBody(setGstOpeningSchema), setGstOpeningController);
+router.delete("/gst-opening", requireAuth, requireTenant, removeGstOpeningController);
 
 export default router;

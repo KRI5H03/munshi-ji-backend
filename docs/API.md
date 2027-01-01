@@ -230,6 +230,14 @@ prints on bills (below).
 - `PATCH /:id` (owner), same fields, all optional. `printOnBills: true` moves printing to this bank.
 - `DELETE /:id` (owner) → `204`. Old payments keep its name. `409 BANK_PRINTS_ON_BILLS` while another bank exists.
 
+### `/api/businesses/gst-opening` — Owner
+GST credit the firm already had on the 1st of a month. "GST to pay" (section 10) starts from it.
+- `GET` → `200 { "opening": { "month": "2026-04", "cgst": 10000, "sgst": 10000, "igst": 0 } | null }`
+- `PUT`, the same four fields (paise ≥ 0) → `200 { "opening" }`. Sets or corrects it. `400 FUTURE_DATE` for a month after this one.
+- `DELETE` → `204`. Removes it.
+
+Every change is in the audit log with the old and new figures. Staff get `403 FORBIDDEN`.
+
 ---
 
 ## 5. Contacts (customers / suppliers)

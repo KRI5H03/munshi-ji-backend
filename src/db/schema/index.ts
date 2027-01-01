@@ -15,3 +15,4 @@ export * from "./purchase_lines.js";
 export * from "./payments.js";
 export * from "./firm_banks.js";
 export * from "./opening_balances.js";
+export * from "./gst_opening_credits.js";
