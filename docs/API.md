@@ -887,7 +887,67 @@ oldestUnpaidDate, overdue, supplierOwed }` to each contact on the page.
 
 ---
 
-## 10. Not built yet (do not call)
+## 10. Summary (owner only)
 
-GST summary · credit / debit notes · staff users · cheque details and
-bounce · WhatsApp · cash/bank split · expenses · business summary.
+Worked out live from active bills and payments; no total is stored. Cancelled
+bills and payments never count. Bill dates decide the month; the year is April
+to March. Staff get `403 FORBIDDEN`.
+
+`Figures = { sales, purchases, received, paid, gstCollected, gstPaid }` in paise.
+`sales`/`purchases` are bill totals, GST included. `received`/`paid` leave out kasar.
+`Gst = { cgst, sgst, igst }`.
+
+### `GET /api/summary/years` — Owner
+→ `200 { "years": [{ "fy": "2026-27", ...Figures }], "total": Figures }`, newest first.
+
+### `GET /api/summary/years/:fy` — Owner
+```json
+{
+  "fy": "2026-27",
+  "months": [{ "month": "2026-04", ...Figures }],   // always 12, April to March
+  "quarters": [{ "quarter": "q1", ...Figures }],    // q1 = April to June
+  "total": Figures,
+  "gst": {
+    "opening": { "month": "2026-04", "cgst": 0, "sgst": 0, "igst": 0 },  // or null
+    "startsIn": "2026-04",                          // null: nothing to count yet
+    "rows": [{ "month": "2026-04", "collected": Gst, "carriedIn": Gst, "purchase": Gst,
+               "used": Gst, "cash": Gst, "carried": Gst }]
+  }
+}
+```
+GST to pay starts from the opening credit's month, or from the first bill's month
+with no credit. It ends with this month, or the last bill's month if later.
+`used` is by the tax it paid, so `collected − used = cash`; `carried` is by the
+kind of credit. Over all three: `carriedIn + purchase − used = carried`.
+The order of use is in `src/core/gst-credit.ts`.
+
+### `GET /api/summary/years/:fy/periods/:period?type=&sort=&page=&pageSize=&all=` — Owner
+`period`: a month (`2026-12`), a quarter (`q1`–`q4`) or `year`. `type`: `all`
+(default) | `sales` | `purchases`, for the bills only. `all=1`: every bill, for Print.
+```json
+{
+  "fy": "2026-27", "period": "2026-12", "from": "2026-12-01", "to": "2026-12-31",
+  "sales": { "bills": 3, "taxable": 1, "cgst": 1, "sgst": 1, "igst": 0, "roundOff": 0, "total": 3,
+             "rates": [{ "gstRateBp": 500, "taxable": 1, "cgst": 1, "sgst": 1, "igst": 0 }] },
+  "purchases": { … the same … },
+  "bills": { "rows": [SummaryBill], "page": 1, "pageSize": 20, "total": 3 }
+}
+```
+`SummaryBill = { id, docType, date, billNo, partyId, partyName, partyGstin,
+stateCode, taxable, cgst, sgst, igst, roundOff, total }`.
+
+### `GET /api/summary/years/:fy/periods/:period/export` — Owner
+For the CA's Excel file: `sales` and `purchases` as above, `saleBills` and
+`purchaseBills` (every bill, oldest first), `hsn` (sales: `{ hsnCode, gstRateBp,
+taxable, cgst, sgst, igst, quantities: [{ unit, qty }] }`) and `gst` (the GST to
+pay rows of these months).
+
+Errors: `400 INVALID_YEAR`, `400 INVALID_PERIOD`, `400 INVALID_TYPE`,
+`400 INVALID_SORT`, `400 INVALID_PAGING`.
+
+---
+
+## 11. Not built yet (do not call)
+
+credit / debit notes · staff users · cheque details and
+bounce · WhatsApp · cash/bank split · expenses.
