@@ -459,7 +459,8 @@ Different state → `igst` only.
 {
   "sales": [
     { "id": "uuid", "invoiceNo": "2/2026-27", "date": "2026-11-16",
-      "billedToName": "VISHAL GARMENTS", "grandTotal": 89300, "status": "active" }
+      "billedToContactId": "uuid", "billedToName": "VISHAL GARMENTS",
+      "grandTotal": 89300, "status": "active" }
   ],
   "page": 1, "pageSize": 50, "total": 5653
 }
@@ -631,13 +632,15 @@ bill with that number was cancelled.
 ### `GET /api/purchases?q=&sort=newest|oldest&page=&pageSize=` — Firm
 `q` (≤ 100) matches **supplier name or supplier bill no.**
 Newest first by default, paged.
+`state`: `paid` (has an active payment, or is ₹0), `unpaid` or `cancelled`.
 
 → `200`
 ```json
 {
   "purchases": [
     { "id": "uuid", "supplierInvoiceNo": "SV-1", "date": "2026-11-16",
-      "billedToName": "SURAT FABRICS", "grandTotal": 8925000, "status": "active" }
+      "billedToContactId": "uuid", "billedToName": "SURAT FABRICS",
+      "grandTotal": 8925000, "status": "active", "state": "paid" }
   ],
   "page": 1, "pageSize": 50, "total": 3
 }

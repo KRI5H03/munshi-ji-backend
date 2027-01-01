@@ -30,6 +30,7 @@ import {
   type BuiltPurchaseLines,
 } from "../core/purchase.js";
 import { getFinancialYear } from "../core/fy.js";
+import { purchaseState } from "../core/payments.js";
 import { itemLabel } from "../core/itemLabel.js";
 import { db } from "../db/connection.js";
 import { loadItemsForSale } from "./sale.service.js";
@@ -450,8 +451,10 @@ export async function getPurchase(
   return { invoice, lines, taxSummary, payment: payment ?? null, stockMoved: await billMovedStock(businessId, invoiceId) };
 }
 
-// search = supplier name or supplier bill no. Newest first, max 100.
-/** Purchases list: search (supplier name or supplier bill no.) and sort run over every purchase. */
+/**
+ * Purchases list: search (supplier name or supplier bill no.) and sort run over every purchase.
+ * `state` is paid, unpaid or cancelled, by the same rule as the party page.
+ */
 export async function listPurchases(businessId: string, q: ListQuery) {
   const where = and(
     eq(invoices.businessId, businessId),
@@ -467,18 +470,27 @@ export async function listPurchases(businessId: string, q: ListQuery) {
         id: invoices.id,
         supplierInvoiceNo: invoices.supplierInvoiceNo,
         date: invoices.date,
+        billedToContactId: invoices.billedToContactId,
         billedToName: invoices.billedToName,
         grandTotal: invoices.grandTotal,
         status: invoices.status,
+        paymentId: payments.id,
       })
       .from(invoices)
+      // At most one row: a purchase can have only one active payment (unique index).
+      .leftJoin(payments, and(eq(payments.invoiceId, invoices.id), eq(payments.direction, "paid"), eq(payments.status, "active")))
       .where(where)
       .orderBy(dir(invoices.date), dir(invoices.createdAt), dir(invoices.id))
       .limit(q.paging.pageSize)
       .offset(q.paging.offset),
     db.select({ n: count() }).from(invoices).where(where),
   ]);
-  return { rows, page: q.paging.page, pageSize: q.paging.pageSize, total: counted?.n ?? 0 };
+  return {
+    rows: rows.map(({ paymentId, ...r }) => ({ ...r, state: purchaseState(r.status === "cancelled", r.grandTotal, paymentId !== null) })),
+    page: q.paging.page,
+    pageSize: q.paging.pageSize,
+    total: counted?.n ?? 0,
+  };
 }
 
 // Total qty per item (an item may appear on several lines).

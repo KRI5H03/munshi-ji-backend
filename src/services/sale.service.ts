@@ -441,6 +441,7 @@ export async function listSales(businessId: string, q: ListQuery): Promise<Page<
         id: invoices.id,
         invoiceNo: invoices.invoiceNo,
         date: invoices.date,
+        billedToContactId: invoices.billedToContactId,
         billedToName: invoices.billedToName,
         grandTotal: invoices.grandTotal,
         status: invoices.status,
@@ -459,6 +460,7 @@ export type SaleListRow = {
   id: string;
   invoiceNo: string | null;
   date: string;
+  billedToContactId: string;
   billedToName: string;
   grandTotal: number;
   status: "active" | "cancelled";
