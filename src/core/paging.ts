@@ -1,8 +1,8 @@
-// Shared paging for every list endpoint: ?page=2&pageSize=50.
-// page starts at 1. pageSize defaults to 50 and is capped at 100.
+// Shared paging for every list endpoint: ?page=2&pageSize=20.
+// page starts at 1. pageSize defaults to 20 and is capped at 100.
 import { AppError } from "../utils/AppError.js";
 
-export const DEFAULT_PAGE_SIZE = 50;
+export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 
 export type Order = "newest" | "oldest";

@@ -11,8 +11,8 @@ const code = (f: () => unknown) => {
 };
 
 describe("parsePaging", () => {
-  it("defaults to page 1 of 50", () => {
-    expect(parsePaging({})).toEqual({ page: 1, pageSize: 50, offset: 0 });
+  it("defaults to page 1 of 20", () => {
+    expect(parsePaging({})).toEqual({ page: 1, pageSize: 20, offset: 0 });
   });
   it("page 3 of 50 starts at row 101 (offset 100)", () => {
     expect(parsePaging({ page: "3", pageSize: "50" })).toEqual({ page: 3, pageSize: 50, offset: 100 });
@@ -29,12 +29,12 @@ describe("parsePaging", () => {
 
 describe("slicePage", () => {
   const all = Array.from({ length: 120 }, (_, i) => i + 1);
-  it("page 2 of 50 holds rows 51 to 100, total 120", () => {
+  it("page 2 of 20 holds rows 21 to 40, total 120", () => {
     const p = slicePage(all, parsePaging({ page: "2" }));
-    expect([p.rows[0], p.rows.at(-1), p.rows.length, p.total]).toEqual([51, 100, 50, 120]);
+    expect([p.rows[0], p.rows.at(-1), p.rows.length, p.total]).toEqual([21, 40, 20, 120]);
   });
-  it("the last page holds the remaining 20", () => {
-    expect(slicePage(all, parsePaging({ page: "3" })).rows).toHaveLength(20);
+  it("the last page holds the remaining 10", () => {
+    expect(slicePage(all.slice(0, 110), parsePaging({ page: "6" })).rows).toHaveLength(10);
   });
   it("a page past the end is empty but keeps the total", () => {
     expect(slicePage(all, parsePaging({ page: "9" }))).toMatchObject({ rows: [], total: 120 });

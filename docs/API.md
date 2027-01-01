@@ -35,7 +35,7 @@ purchases, payments) must be a real day: `2026-02-30` or `2026-13-01` →
 
 ### Lists are paged
 Every list (`/sales`, `/purchases`, `/contacts`, `/items`, the party page)
-takes `?page=1&pageSize=50` (page from 1; pageSize default 50, max 100,
+takes `?page=1&pageSize=20` (page from 1; pageSize default 20, max 100,
 bigger is capped) and `?q=` (the search box; the older `?search=` still
 works, ≤ 100 chars, `%` and `_` match as typed). Search, filters and sort
 run on the server over **every** row; the answer is one page plus
@@ -280,7 +280,7 @@ Paged, deleted contacts hidden.
 counts sale bills, `suppliers` counts purchases, `all` counts both, and each row
 also has `billsThisMonth`.
 
-→ `200 { "contacts": Contact[], "page": 1, "pageSize": 50, "total": 120 }`
+→ `200 { "contacts": Contact[], "page": 1, "pageSize": 20, "total": 120 }`
 (empty list = `[]`, not an error)
 
 Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_SORT`, `400 INVALID_PAGING`.
@@ -349,7 +349,7 @@ Errors: `400 VALIDATION_FAILED`, `409 ALREADY_EXISTS` (design no. taken).
 ### `GET /api/items?q=&page=&pageSize=` — Firm
 `q` matches **description or design no.** Sorted A–Z by description, paged.
 
-→ `200 { "items": Item[], "page": 1, "pageSize": 50, "total": 55 }`
+→ `200 { "items": Item[], "page": 1, "pageSize": 20, "total": 55 }`
 
 ### `GET /api/items/:id` — Firm
 → `200 { "item": Item }` · Errors: `400 INVALID_ID`, `404 ITEM_NOT_FOUND`.
@@ -482,7 +482,7 @@ Different state → `igst` only.
       "billedToContactId": "uuid", "billedToName": "VISHAL GARMENTS",
       "grandTotal": 89300, "status": "active" }
   ],
-  "page": 1, "pageSize": 50, "total": 5653
+  "page": 1, "pageSize": 20, "total": 5653
 }
 ```
 
@@ -669,7 +669,7 @@ Newest first by default, paged.
       "billedToContactId": "uuid", "billedToName": "SURAT FABRICS",
       "grandTotal": 8925000, "status": "active", "state": "paid" }
   ],
-  "page": 1, "pageSize": 50, "total": 3
+  "page": 1, "pageSize": 20, "total": 3
 }
 ```
 
@@ -853,7 +853,7 @@ out over every bill and ledger line; only `list` is paged.
     "rows": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
                "total": 210000, "paid": 210000, "due": 0,
                "state": "paid", "paymentId": null }],
-    "page": 1, "pageSize": 50, "total": 45
+    "page": 1, "pageSize": 20, "total": 45
   },
   "payments": [],   // statement tab: payments whose lines are on this page
   "totals": null    // statement tab: { "opening", "debit", "credit", "closing" } over the whole range
