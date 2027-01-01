@@ -133,6 +133,44 @@ describe.skipIf(process.env.INTEGRATION !== "1")("business summary (Postgres)", 
     expect(new Set(pages).size).toBe(4);
   });
 
+  it("the CA's file: every bill, oldest first, and every sheet agrees with the screen", async () => {
+    for (const period of ["2026-04", "q3", "year"]) {
+      const x = await get(`/years/2026-27/periods/${period}/export`);
+      const screen = await get(`/years/2026-27/periods/${period}`);
+      expect([x.sales, x.purchases]).toEqual([screen.sales, screen.purchases]);
+      expect([x.saleBills.length, x.purchaseBills.length]).toEqual([screen.sales.bills, screen.purchases.bills]);
+      for (const k of ["taxable", "cgst", "sgst", "igst"]) {
+        expect(add(x.saleBills, k)).toBe(screen.sales[k]);
+        expect(add(x.purchaseBills, k)).toBe(screen.purchases[k]);
+        expect(add(x.hsn, k)).toBe(screen.sales[k]);
+      }
+      expect([add(x.saleBills, "total"), add(x.purchaseBills, "total")]).toEqual([screen.sales.total, screen.purchases.total]);
+      const dates = x.saleBills.map((b: Bill) => b.date);
+      expect(dates).toEqual([...dates].sort());
+    }
+    const april = await get("/years/2026-27/periods/2026-04/export");
+    expect(april.hsn).toEqual([
+      { hsnCode: "62114290", gstRateBp: 500, taxable: 300_000, cgst: 2_500, sgst: 2_500, igst: 10_000, quantities: [{ unit: "PCS", qty: 3 }] },
+      { hsnCode: "62114290", gstRateBp: 1800, taxable: 300_000, cgst: 27_000, sgst: 27_000, igst: 0, quantities: [{ unit: "PCS", qty: 1 }] },
+    ]);
+    const year = await get("/years/2026-27");
+    expect(april.gst).toEqual(year.gst.rows.slice(0, 1));
+  });
+
+  it("more than one page of bills: the file and Print have them all", async () => {
+    const o = await makeFirm(10_000);
+    const who = await join(o.businessId, "owner", o.userId);
+    const sale = createSaleSchema.parse({ date: "2026-06-05", billedToContactId: o.customerId, lines: [{ itemId: o.itemId, qty: 1, rate: 12_345 }] });
+    for (let k = 0; k < 45; k++) await createSale(o.businessId, o.userId, sale);
+    const p = await get("/years/2026-27/periods/2026-06", who);
+    expect([p.bills.rows.length, p.bills.total]).toEqual([20, 45]);
+    const print = await get("/years/2026-27/periods/2026-06?all=1", who);
+    const x = await get("/years/2026-27/periods/2026-06/export", who);
+    expect([print.bills.rows.length, x.saleBills.length]).toEqual([45, 45]);
+    expect(x.saleBills.map((b: Bill) => b.billNo)).toEqual(Array.from({ length: 45 }, (_, k) => `${k + 1}/2026-27`));
+    expect(add(x.saleBills, "total")).toBe(p.sales.total);
+  });
+
   it("bad addresses are a 400", async () => {
     for (const path of ["/years/2026", "/years/2026-27/periods/2027-04", "/years/2026-27/periods/q9", "/years/2026-27/periods/year?type=x", "/years/2026-27/periods/year?sort=x"]) {
       expect((await http.call(owner, "GET", `/summary${path}`)).status).toBe(400);
