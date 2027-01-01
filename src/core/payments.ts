@@ -153,6 +153,13 @@ export function isOverdue(oldestUnpaidDate: string | null, today: string): boole
   return oldestUnpaidDate !== null && daysBetween(oldestUnpaidDate, today) > OVERDUE_DAYS;
 }
 
+/** First and last day of the month a date is in: "2026-12-15" -> 2026-12-01 to 2026-12-31. */
+export function monthRange(date: string): { from: string; to: string } {
+  const [y, m] = date.split("-").map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); // day 0 of the next month
+  return { from: `${date.slice(0, 7)}-01`, to: `${date.slice(0, 7)}-${String(last).padStart(2, "0")}` };
+}
+
 /** Today in India (YYYY-MM-DD), for "no future dates". */
 export function todayInIndia(now: Date = new Date()): string {
   return new Date(now.getTime() + 330 * 60_000).toISOString().slice(0, 10);

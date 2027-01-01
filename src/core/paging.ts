@@ -43,6 +43,15 @@ export function parseOrder(raw: unknown): "newest" | "oldest" {
   throw new AppError(400, "INVALID_SORT", "sort must be newest or oldest.");
 }
 
+/** The Customers list: A to Z (default), most bills this month, owes us most, we owe most. */
+export type ContactSort = "name" | "bills" | "owes_us" | "we_owe";
+
+export function parseContactSort(raw: unknown): ContactSort {
+  if (raw === undefined || raw === "" || raw === "name") return "name";
+  if (raw === "bills" || raw === "owes_us" || raw === "we_owe") return raw;
+  throw new AppError(400, "INVALID_SORT", "sort must be name, bills, owes_us or we_owe.");
+}
+
 /** The search box: trimmed, at most 100 characters. */
 export function parseSearch(raw: unknown): string | undefined {
   const term = typeof raw === "string" ? raw.trim() : "";

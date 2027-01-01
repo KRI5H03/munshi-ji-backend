@@ -256,15 +256,20 @@ Errors: `400 VALIDATION_FAILED` ("Give either a GSTIN or a state code."),
 `400 STATE_MISMATCH`, `400 INVALID_STATE`, `409 ALREADY_EXISTS` (same GSTIN
 already saved in this firm).
 
-### `GET /api/contacts?q=&type=all|customers|suppliers&page=&pageSize=` — Firm
+### `GET /api/contacts?q=&type=all|customers|suppliers&sort=&page=&pageSize=` — Firm
 `q` (optional, ≤ 100) matches **name or city**, case-insensitive.
 `type`: `customers` = customer + both, `suppliers` = supplier + both.
-Sorted A–Z by name, paged, deleted contacts hidden.
+Paged, deleted contacts hidden.
+`sort` (over every party, not one page; ties go A–Z):
+`name` (default), `bills` (most active bills dated this month, India time),
+`owes_us` (owes us most), `we_owe` (we owe most). For `bills`, `type=customers`
+counts sale bills, `suppliers` counts purchases, `all` counts both, and each row
+also has `billsThisMonth`.
 
 → `200 { "contacts": Contact[], "page": 1, "pageSize": 50, "total": 120 }`
 (empty list = `[]`, not an error)
 
-Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_PAGING`.
+Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_SORT`, `400 INVALID_PAGING`.
 
 ### `GET /api/contacts/:id` — Firm
 → `200 { "contact": Contact, "usage": { "saleBills": 12, "purchaseBills": 0,
