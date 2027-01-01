@@ -54,7 +54,6 @@ export const invoices = pgTable(
     billedToAddress: text("billed_to_address"),
     billedToGstin: char("billed_to_gstin", { length: 15 }),
     billedToPan: char("billed_to_pan", { length: 10 }),
-    billedToAadhaarEncrypted: text("billed_to_aadhaar_encrypted"),
     billedToPhone: text("billed_to_phone"),
     billedToStateCode: char("billed_to_state_code", { length: 2 }).notNull(),
     //group 5
@@ -65,7 +64,6 @@ export const invoices = pgTable(
     shippedToAddress: text("shipped_to_address"),
     shippedToGstin: char("shipped_to_gstin", { length: 15 }),
     shippedToPan: char("shipped_to_pan", { length: 10 }),
-    shippedToAadhaarEncrypted: text("shipped_to_aadhaar_encrypted"),
     shippedToPhone: text("shipped_to_phone"),
     shippedToStateCode: char("shipped_to_state_code", { length: 2 }),
     //group 6

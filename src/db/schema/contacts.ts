@@ -25,7 +25,6 @@ export const contacts = pgTable(
     stateCode: char("state_code", { length: 2 }).notNull(),
     gstin: char("gstin", { length: 15 }),
     pan: char("pan", { length: 10 }),
-    aadhaarEncrypted: text("aadhaar_encrypted"),
     phone: text("phone"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })

@@ -24,10 +24,6 @@ const contactFields = z.object({
     .toUpperCase()
     .regex(PAN_PATTERN, "Invalid PAN")
     .optional(),
-  aadhaar: z
-    .string()
-    .regex(/^\d{12}$/, "Aadhaar must be 12 digits")
-    .optional(),
   phone: z
     .string()
     .regex(/^\d{10}$/, "Phone must be 10 digits")

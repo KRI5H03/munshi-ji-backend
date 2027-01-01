@@ -129,7 +129,6 @@ export function buildPurchaseValues(a: PurchaseValuesArgs): InvoiceInsert {
     billedToAddress: a.supplier.address,
     billedToGstin: a.supplier.gstin,
     billedToPan: a.supplier.pan,
-    billedToAadhaarEncrypted: a.supplier.aadhaarEncrypted,
     billedToPhone: a.supplier.phone,
     billedToStateCode: a.supplier.stateCode,
     placeOfSupply: a.business.stateCode, // goods arrive at our firm

@@ -45,7 +45,6 @@ export async function createContact(
       gstin: input.gstin ?? null,
       pan: input.pan ?? null,
       phone: input.phone ?? null,
-      aadhaarEncrypted: input.aadhaar ?? null,
     })
     .returning();
   if (!row) throw new Error("createContact: insert returned no row.");
@@ -154,7 +153,6 @@ export async function updateContact(
       address: input.address ?? existing.address,
       pan: input.pan ?? existing.pan,
       phone: input.phone ?? existing.phone,
-      aadhaarEncrypted: input.aadhaar ?? existing.aadhaarEncrypted,
       stateCode: stateCode,
       gstin: gstin,
       updatedAt: new Date(),
