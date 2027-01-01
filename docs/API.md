@@ -400,6 +400,7 @@ audit. Either everything is saved or nothing is.
 | `transport` | no | ≤ 100 |
 | `vehicleNo` | no | ≤ 20 (uppercased) |
 | `station` | no | ≤ 100 |
+| `saveKey` | no | uuid, made once per bill form (see below) |
 
 Example:
 ```json
