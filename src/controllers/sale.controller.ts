@@ -3,11 +3,13 @@ import {
   cancelSale,
   createSale,
   getSale,
+  lastRates,
   listSales,
   salesOnDay,
 } from "../services/sale.service.js";
 import { parseListQuery } from "../core/paging.js";
 import { isRealDate } from "../core/fy.js";
+import { UUID_PATTERN } from "../utils/jwt.js";
 import { AppError } from "../utils/AppError.js";
 
 export async function createSaleController(
@@ -56,6 +58,16 @@ export async function salesOnDayController(req: Request, res: Response): Promise
     throw new AppError(400, "INVALID_DATE", "date must be a real day, YYYY-MM-DD.");
   }
   res.status(200).json(await salesOnDay(req.businessId, date));
+}
+
+// GET /sales/last-rates?customerId=&itemIds=a,b: what this customer last paid for each item.
+export async function lastRatesController(req: Request, res: Response): Promise<void> {
+  if (!req.businessId) throw new Error("lastRatesController: requireTenant must run first.");
+  const { customerId, itemIds } = req.query;
+  const ids = typeof itemIds === "string" ? [...new Set(itemIds.split(","))] : [];
+  const good = typeof customerId === "string" && ids.length >= 1 && ids.length <= 50 && [customerId, ...ids].every((id) => UUID_PATTERN.test(id));
+  if (!good) throw new AppError(400, "INVALID_ID", "Give one customerId and 1 to 50 itemIds.");
+  res.status(200).json({ rates: await lastRates(req.businessId, customerId, ids) });
 }
 
 export async function cancelSaleController(

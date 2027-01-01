@@ -35,7 +35,7 @@ purchases, payments) must be a real day: `2026-02-30` or `2026-13-01` →
 
 ### Lists are paged
 Every list (`/sales`, `/purchases`, `/contacts`, `/items`, the party page)
-takes `?page=1&pageSize=50` (page from 1; pageSize default 50, max 100,
+takes `?page=1&pageSize=20` (page from 1; pageSize default 20, max 100,
 bigger is capped) and `?q=` (the search box; the older `?search=` still
 works, ≤ 100 chars, `%` and `_` match as typed). Search, filters and sort
 run on the server over **every** row; the answer is one page plus
@@ -49,7 +49,7 @@ Bad values: `400 INVALID_PAGING`, `400 INVALID_SORT`, `400 SEARCH_TOO_LONG`.
 | `Authorization: Bearer <token>` | every route except register / login |
 | `X-Business-Id: <business uuid>` | every route marked **Firm** below |
 
-The token comes from login/register and lasts **7 days**. It identifies the
+The token comes from login/register and lasts **7 days**, or until the password is changed. It identifies the
 **user** only; the firm is picked per request with `X-Business-Id`.
 
 ### Error shape (every error)
@@ -65,6 +65,7 @@ The token comes from login/register and lasts **7 days**. It identifies the
 | 400 | `BUSINESS_REQUIRED` | `X-Business-Id` missing or not a UUID | go to firm picker |
 | 403 | `FORBIDDEN` | not your firm, or staff doing an owner-only action | show `message` |
 | 404 | `*_NOT_FOUND` / `NOT_FOUND` | record or route does not exist | show `message` |
+| 429 | `TOO_MANY_TRIES` | too many wrong "current password" tries | show `message` |
 | 409 | `ALREADY_EXISTS` | duplicate (email, GSTIN, design no.) | show "already exists" |
 | 409 | `INSUFFICIENT_STOCK` | not enough stock for a bill or a stock removal | show `message` |
 | 409 | `ALREADY_CANCELLED` | bill was cancelled before | show `message` |
@@ -139,6 +140,19 @@ firm picker. Store the chosen `id` and send it as `X-Business-Id`.
 
 Errors: `401 INVALID_CREDENTIALS` "Email or password is wrong." (same for
 unknown email and wrong password, on purpose).
+
+### `POST /api/auth/change-password` — Auth
+| Field | Rule |
+|---|---|
+| `currentPassword` | the password now |
+| `newPassword` | 8–72, the same rule as register |
+
+→ `200 { "token": "jwt" }`. Store this token: every older token of the user
+stops working at once (other devices get `401` and go to login).
+
+Errors: `400 WRONG_PASSWORD` (with the tries left), `429 TOO_MANY_TRIES` (5 wrong
+tries in a row, then a 15-minute wait, even for the right password),
+`400 VALIDATION_FAILED`. Passwords are never logged or returned.
 
 ### `GET /api/auth/me` — Auth
 → `200 { "userId": "uuid" }` · use it on app start to check the token.
@@ -266,7 +280,7 @@ Paged, deleted contacts hidden.
 counts sale bills, `suppliers` counts purchases, `all` counts both, and each row
 also has `billsThisMonth`.
 
-→ `200 { "contacts": Contact[], "page": 1, "pageSize": 50, "total": 120 }`
+→ `200 { "contacts": Contact[], "page": 1, "pageSize": 20, "total": 120 }`
 (empty list = `[]`, not an error)
 
 Errors: `400 SEARCH_TOO_LONG`, `400 INVALID_FILTER`, `400 INVALID_SORT`, `400 INVALID_PAGING`.
@@ -335,7 +349,7 @@ Errors: `400 VALIDATION_FAILED`, `409 ALREADY_EXISTS` (design no. taken).
 ### `GET /api/items?q=&page=&pageSize=` — Firm
 `q` matches **description or design no.** Sorted A–Z by description, paged.
 
-→ `200 { "items": Item[], "page": 1, "pageSize": 50, "total": 55 }`
+→ `200 { "items": Item[], "page": 1, "pageSize": 20, "total": 55 }`
 
 ### `GET /api/items/:id` — Firm
 → `200 { "item": Item }` · Errors: `400 INVALID_ID`, `404 ITEM_NOT_FOUND`.
@@ -386,6 +400,7 @@ audit. Either everything is saved or nothing is.
 | `transport` | no | ≤ 100 |
 | `vehicleNo` | no | ≤ 20 (uppercased) |
 | `station` | no | ≤ 100 |
+| `saveKey` | no | uuid, made once per bill form (see below) |
 
 Example:
 ```json
@@ -412,7 +427,13 @@ Errors:
 | `400 INSUFFICIENT_STOCK` | "Only 40 left of BC-101." |
 | `400 INVALID_ID` / `404 CONTACT_NOT_FOUND` | bad contact |
 
+| `409 BILL_ALREADY_SAVED` | this `saveKey` already saved a bill, and the details sent now are different |
+
 A failed bill does **not** use up a bill number.
+
+**One form, one bill.** Send `saveKey`, a UUID made once per bill form. The same
+form sent again (a key pressed twice, a reply that got lost) gives back the bill
+already saved, and saves nothing new.
 
 ```ts
 type Invoice = {
@@ -462,13 +483,20 @@ Different state → `igst` only.
       "billedToContactId": "uuid", "billedToName": "VISHAL GARMENTS",
       "grandTotal": 89300, "status": "active" }
   ],
-  "page": 1, "pageSize": 50, "total": 5653
+  "page": 1, "pageSize": 20, "total": 5653
 }
 ```
 
 ### `GET /api/sales/day?date=YYYY-MM-DD` — Firm
 Bills today / Sales today: active sale bills on that date, over every bill.
 → `200 { "count": 3, "total": 400000 }`. Error: `400 INVALID_DATE` (not YYYY-MM-DD, or not a real day like 2026-02-30).
+
+### `GET /api/sales/last-rates?customerId=&itemIds=a,b` — Firm
+What this customer last paid for each item (1 to 50 ids): the newest **active**
+sale bill with the item, by bill date, then by time saved. If the item is on that
+bill twice, the lower line counts. An item never bought is left out.
+→ `200 { "rates": [{ "itemId": "uuid", "rate": 85000, "date": "2026-12-10" }] }`.
+Error: `400 INVALID_ID`.
 
 ### `GET /api/sales/:id` — Firm
 Everything needed to show or print one bill.
@@ -642,7 +670,7 @@ Newest first by default, paged.
       "billedToContactId": "uuid", "billedToName": "SURAT FABRICS",
       "grandTotal": 8925000, "status": "active", "state": "paid" }
   ],
-  "page": 1, "pageSize": 50, "total": 3
+  "page": 1, "pageSize": 20, "total": 3
 }
 ```
 
@@ -826,7 +854,7 @@ out over every bill and ledger line; only `list` is paged.
     "rows": [{ "id": "…", "date": "2026-11-01", "billNo": "1/2026-27",
                "total": 210000, "paid": 210000, "due": 0,
                "state": "paid", "paymentId": null }],
-    "page": 1, "pageSize": 50, "total": 45
+    "page": 1, "pageSize": 20, "total": 45
   },
   "payments": [],   // statement tab: payments whose lines are on this page
   "totals": null    // statement tab: { "opening", "debit", "credit", "closing" } over the whole range

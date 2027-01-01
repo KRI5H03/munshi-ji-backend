@@ -91,6 +91,8 @@ export const invoices = pgTable(
     igst: bigint("igst", { mode: "number" }).default(0).notNull(),
     roundOff: bigint("round_off", { mode: "number" }).default(0).notNull(),
     grandTotal: bigint("grand_total", { mode: "number" }).notNull(),
+    // Made once per bill form: the same form sent twice is one bill, never two.
+    saveKey: uuid("save_key"),
     //group 10
     createdBy: uuid("created_by")
       .notNull()
@@ -106,6 +108,10 @@ export const invoices = pgTable(
     uniqueIndex("invoices_serial_uq")
       .on(table.businessId, table.docType, table.fy, table.serial)
       .where(sql`${table.serial} is not null`),
+
+    uniqueIndex("invoices_save_key_uq")
+      .on(table.businessId, table.saveKey)
+      .where(sql`${table.saveKey} is not null`),
 
     uniqueIndex("invoices_supplier_no_uq")
       .on(table.businessId, table.billedToContactId, table.supplierInvoiceNo)

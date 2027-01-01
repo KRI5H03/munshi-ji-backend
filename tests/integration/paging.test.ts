@@ -86,6 +86,20 @@ describe.skipIf(!run)("paging (Postgres)", () => {
     expect(new Set(ids).size).toBe(SALES + 1);
   });
 
+  it("no pageSize asked: every list gives 20 rows, with the total over all", async () => {
+    const paging = parsePaging({});
+    const q = { search: undefined, order: "newest" as const, paging };
+    const [bills, parties, its, sales, statement] = await Promise.all([
+      listSales(businessId, q),
+      listContacts(businessId, undefined, paging),
+      listItems(businessId, undefined, paging),
+      getAccountPage(businessId, customerId, { tab: "sales", order: "newest", paging }),
+      getAccountPage(businessId, customerId, { tab: "statement", order: "oldest", paging }),
+    ]);
+    const shown = [bills, parties, its, sales.list, statement.list].map((l) => [l.rows.length, l.total]);
+    expect(shown).toEqual([[20, 46], [20, 60], [20, 55], [20, 45], [20, 45]]);
+  });
+
   it("bills: newest first and oldest first cover every bill, in opposite order", async () => {
     const newest = await listSales(businessId, { search: undefined, order: "newest", paging: pg(1, 100) });
     const oldest = await listSales(businessId, { search: undefined, order: "oldest", paging: pg(1, 100) });
